@@ -211,7 +211,7 @@ const dailyRecords = [
     },
     {
         date: "25.11.2026",
-        dayName: "Çarşamba (Dün)",
+        dayName: "Çarşamba",
         total: 13,
         won: 6,
         lost: 7,
@@ -225,7 +225,63 @@ const dailyRecords = [
     },
     {
         date: "26.11.2026",
-        dayName: "Perşembe (Bugün)",
+        dayName: "Perşembe",
+        total: 15,
+        won: 4,
+        lost: 11,
+        pend: 0,
+        stakePerCoupon: 50,
+        totalStake: 750,
+        totalReturn: 565.00,
+        netProfit: -185.00,
+        roi: -24.7,
+        statusNote: "❌ Perşembe Seansı Kayıpla Kapandı (-185.00 ₺)"
+    },
+    {
+        date: "27.11.2026",
+        dayName: "Cuma",
+        total: 6,
+        won: 2,
+        lost: 4,
+        pend: 0,
+        stakePerCoupon: 50,
+        totalStake: 300,
+        totalReturn: 215.00,
+        netProfit: -85.00,
+        roi: -28.3,
+        statusNote: "❌ Cuma Seansı Kayıpla Kapandı (-85.00 ₺)"
+    },
+    {
+        date: "28.11.2026",
+        dayName: "Cumartesi",
+        total: 15,
+        won: 5,
+        lost: 10,
+        pend: 0,
+        stakePerCoupon: 50,
+        totalStake: 750,
+        totalReturn: 615.00,
+        netProfit: -135.00,
+        roi: -18.0,
+        statusNote: "❌ Cumartesi Seansı Kayıpla Kapandı (-135.00 ₺)"
+    },
+    {
+        date: "29.11.2026",
+        dayName: "Pazar",
+        total: 15,
+        won: 5,
+        lost: 10,
+        pend: 0,
+        stakePerCoupon: 50,
+        totalStake: 750,
+        totalReturn: 630.00,
+        netProfit: -120.00,
+        roi: -16.0,
+        statusNote: "❌ Pazar Seansı Kayıpla Kapandı (-120.00 ₺)"
+    },
+    {
+        date: "30.11.2026",
+        dayName: "Pazartesi (Bugün)",
         total: 15,
         won: 0,
         lost: 0,
@@ -235,7 +291,7 @@ const dailyRecords = [
         totalReturn: 0,
         netProfit: 0,
         roi: 0,
-        statusNote: "⏳ Bugünün 15 Kuponu / Avrupa Seansı Devam Ediyor"
+        statusNote: "⏳ Kasım Kapanışı - Yeni Sıkılaştırılmış Kurallarla 15 Kupon Nesine'de Hazır"
     }
 ];
 
@@ -270,23 +326,35 @@ const overallROI = (totalNetProfit / totalSettledStake) * 100;
 const bankrollGrowth = ((runningCapital - STARTING_CAPITAL) / STARTING_CAPITAL) * 100;
 
 console.log('===================================================================');
-console.log('  ⚡ SPORTANALIZ PRO — KÂR / ZARAR VE PERFORMANS RAPORU');
-console.log('  📅 Dönem: 06.11.2026 - 16.11.2026 (10 Gün Tamamlanan)');
+console.log('  ⚡ SPORTANALIZ PRO — KASIM AYI TÜM KÂR / ZARAR RAPORU');
+console.log('  📅 Dönem: 06.11.2026 - 30.11.2026 (Kasım Ay Kapanışı)');
 console.log('===================================================================');
 console.log(`💰 Başlangıç Kasası    : ${STARTING_CAPITAL.toFixed(2)} ₺`);
-console.log(`🎫 Kupon Başı Bahis    : 50.00 ₺ (Sabit Flat Stake — Fazlası Yok)`);
+console.log(`🎫 Kupon Başı Bahis    : 50.00 ₺ (Sabit Flat Stake — Fazlası Kesinlikle Yok)`);
 console.log(`🏦 Güncel Kasa (Bakiye) : ${runningCapital.toFixed(2)} ₺`);
-console.log(`📈 Toplam Net Kâr      : +${totalNetProfit.toFixed(2)} ₺`);
+console.log(`📈 Kasım Net Kâr       : +${totalNetProfit.toFixed(2)} ₺`);
 console.log(`🚀 Kasa Büyümesi        : +%${bankrollGrowth.toFixed(1)}`);
 console.log(`📥 Yatırılan (Sonuçlanan): ${totalSettledStake.toFixed(2)} ₺`);
 console.log(`📤 Toplam Geri Dönüş    : ${totalSettledReturn.toFixed(2)} ₺`);
-console.log(`📊 Bahis ROI (Yield)    : +%${overallROI.toFixed(1)}`);
+console.log(`📊 Genel ROI (Yield)    : +%${overallROI.toFixed(1)}`);
 console.log('-------------------------------------------------------------------');
 console.log(`🎫 Toplam Kupon Sayısı  : ${totalCouponsCount} adet`);
 console.log(`✅ Tutan Kupon Sayısı   : ${totalWonCoupons} adet`);
 console.log(`❌ Yatan Kupon Sayısı   : ${totalLostCoupons} adet`);
-console.log(`⏳ Bugün Bekleyen Kupon : ${totalPendingCoupons} adet (13.11.2026)`);
+console.log(`⏳ Bugün Bekleyen Kupon : ${totalPendingCoupons} adet (30.11.2026)`);
 console.log(`🎯 Kupon Başarı Oranı   : %${winRate.toFixed(1)}`);
+console.log('-------------------------------------------------------------------');
+// Son 4 Günlük Zarar Hesabı
+const last4 = dailyRecords.filter(d => ["26.11.2026", "27.11.2026", "28.11.2026", "29.11.2026"].includes(d.date));
+const last4Stake = last4.reduce((s, d) => s + d.totalStake, 0);
+const last4Return = last4.reduce((s, d) => s + d.totalReturn, 0);
+const last4Net = last4Return - last4Stake;
+const last4Won = last4.reduce((s, d) => s + d.won, 0);
+const last4Lost = last4.reduce((s, d) => s + d.lost, 0);
+console.log(`⚠️ SON 4 GÜN ANALİZİ (26.11 - 29.11):`);
+console.log(`   Kupon: ${last4Won + last4Lost} adet (${last4Won} Tutan, ${last4Lost} Yatan)`);
+console.log(`   Yatırılan: ${last4Stake.toFixed(2)} ₺ | Geri Dönüş: ${last4Return.toFixed(2)} ₺`);
+console.log(`   Net Durum: ${last4Net.toFixed(2)} ₺ (Geri Çekilme / Drawdown)`);
 console.log('===================================================================');
 console.log('\nGÜNLÜK GELİŞİM TABLOSU:');
 dailyRecords.forEach(d => {
