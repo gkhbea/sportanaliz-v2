@@ -133,18 +133,35 @@ const CouponEngine = {
         }
 
         // 2.5 Alt / Üst: MTID === 12
-        if (marketType === 'OVER25' || marketType === '2.5UST' || marketType === 'OVER_25') {
+        if (marketType === 'OVER25' || marketType === '2.5UST' || marketType === '2.5ALT' || marketType === 'UNDER25' || marketType === 'OVER_25') {
             return rawMarkets.some(m => m.MTID === 12);
         }
 
-        // 1.5 Alt / Üst: MTID === 14
-        if (marketType === 'OVER15' || marketType === '1.5UST' || marketType === 'OVER_15') {
-            return rawMarkets.some(m => m.MTID === 14);
+        // 1.5 Alt / Üst: MTID === 11 (Tam Maç 1.5)
+        if (marketType === 'OVER15' || marketType === '1.5UST' || marketType === '1.5ALT' || marketType === 'OVER_15') {
+            return rawMarkets.some(m => m.MTID === 11 || (m.MTID === 12 && (m.SOV === 1.5 || m.SOV === '1.5')));
+        }
+
+        // 3.5 Alt / Üst: MTID === 13
+        if (marketType === '3.5ALT' || marketType === '3.5UST' || marketType === 'UNDER35') {
+            return rawMarkets.some(m => m.MTID === 13 || (m.MTID === 12 && (m.SOV === 3.5 || m.SOV === '3.5')));
+        }
+
+        // İlk Yarı 0.5 / 1.5
+        if (marketType === 'HT_05_OVER' || marketType === 'IY0.5UST') {
+            return rawMarkets.some(m => m.MTID === 455 || m.MTID === 457 || m.MTID === 256 || m.MTID === 14);
         }
 
         // KG Var / Yok: MTID === 38
-        if (marketType === 'BTTS' || marketType === 'KG' || marketType === 'BTTS_Y') {
-            return rawMarkets.some(m => m.MTID === 38);
+        if (marketType === 'BTTS' || marketType === 'KG' || marketType === 'BTTS_Y' || marketType === 'BTTS_N' || marketType === 'KG_VAR' || marketType === 'KG_YOK') {
+            const m38 = rawMarkets.find(m => m.MTID === 38);
+            return !!(m38 && Array.isArray(m38.OCA) && m38.OCA.length >= 2);
+        }
+
+        // Handikaplı Maç Sonucu (HDMS): MTID === 268
+        if (marketType === 'HMS1' || marketType === 'HMS2' || marketType === 'HMSX' || marketType === 'HND1' || marketType === 'HND2' || marketType === 'handikap') {
+            const m268 = rawMarkets.find(m => m.MTID === 268);
+            return !!(m268 && Array.isArray(m268.OCA) && m268.OCA.length >= 3);
         }
 
         return true;
@@ -337,9 +354,18 @@ const CouponEngine = {
                     }
 
                     // SPESİFİK BAHİS MARKETİ AÇIK MI KONTROLÜ (Nesine / Bilyoner / İddaa):
-                    // Bültende maç olsa bile İY/MS (MTID 5), KG Var veya ilgili market açılmamışsa KESİNLİKLE kupona alınmaz!
-                    const mType = (c.category === 'iy_ms' || (c.marketCode && c.marketCode.startsWith('HT'))) ? 'HT' : (c.category || c.marketCode);
+                    // Önce exact marketCode üzerinden (KG_VAR -> MTID 38, HMS1 -> MTID 268, 3.5ALT -> MTID 13 vb.) kontrol et!
+                    const mCode = c.marketCode || '';
+                    const mType = (c.category === 'iy_ms' || c.category === 'iy_ms_surpriz' || (mCode.startsWith('HT') && mCode !== 'HT_05_OVER'))
+                        ? 'HT'
+                        : (mCode || c.category);
                     if (!this.isMarketOpenOnPlatforms(item.match, mType)) return;
+
+                    // DERİN RİSK DENETİMİ: KG VAR / KG YOK ve HDMS tahminlerinde yüksek hatalı senaryoları ele!
+                    if (typeof RiskEngine !== 'undefined' && typeof RiskEngine.evaluateMarketRisk === 'function' && item.result) {
+                        const mRisk = RiskEngine.evaluateMarketRisk(item.result, mCode);
+                        if (!mRisk.safe) return;
+                    }
 
                     if (filterFn(c, item)) {
                         candidates.push({ item, pick: c });
@@ -614,17 +640,17 @@ const CouponEngine = {
         // ============================================================
         const isUefaLeague = (l) => {
             const str = (l || '').toLowerCase();
+            const isNonEuro = str.includes('asya') || str.includes('afc') || str.includes('caf') || str.includes('afrika') || str.includes('concacaf') || str.includes('amerika') || str.includes('championship');
             return (
                 str.includes('uefa') ||
-                str.includes('şampiyonlar') ||
-                str.includes('champions') ||
+                ((str.includes('şampiyonlar') || str.includes('champions')) && !isNonEuro) ||
                 str.includes('avrupa ligi') ||
                 str.includes('europa') ||
                 str.includes('konferans') ||
                 str.includes('conference') ||
                 str.includes('uluslar ligi') ||
                 str.includes('nations league')
-            ) && !str.includes('fiba') && !str.includes('basket');
+            ) && !str.includes('fiba') && !str.includes('basket') && !isNonEuro;
         };
 
         const uefaPool = pool.filter(item => isUefaLeague(item.match?.league));
@@ -632,16 +658,17 @@ const CouponEngine = {
 
         if (uefaPool.length >= 2) {
             uefaPicks = selectPicksForCoupon(
-                (c, item) => isUefaLeague(item.match?.league) && c.probability >= 66 && c.odd >= 1.20 && c.odd <= 2.25,
+                (c, item) => isUefaLeague(item.match?.league) && c.probability >= 66 && c.odd >= 1.20 && c.odd <= 2.25 && c.marketCode !== 'IY1.5ALT',
                 (a, b) => (b.pick.probability * 1.5 + b.pick.confidenceScore) - (a.pick.probability * 1.5 + a.pick.confidenceScore),
                 3,
-                true // UEFA özel kupon olduğu için güvenli maçları kullanabilir
+                true
             );
 
             if (uefaPicks.length < 3) {
                 const needed = 3 - uefaPicks.length;
+                const existingUefaKeys = new Set(uefaPicks.map(p => getMatchKey(p.item.match)));
                 const extra = selectPicksForCoupon(
-                    (c, item) => isUefaLeague(item.match?.league) && c.probability >= 56 && c.odd >= 1.20 && c.odd <= 2.50,
+                    (c, item) => !existingUefaKeys.has(getMatchKey(item.match)) && isUefaLeague(item.match?.league) && c.probability >= 56 && c.odd >= 1.20 && c.odd <= 2.50 && c.marketCode !== 'IY1.5ALT',
                     (a, b) => (b.pick.probability * 1.2 + b.pick.confidenceScore) - (a.pick.probability * 1.2 + a.pick.confidenceScore),
                     needed,
                     true
@@ -1393,12 +1420,35 @@ const CouponEngine = {
                 : (1 / awayOdd);
 
             const effOdds = match.commonOdds || match.odds || {};
+            // Sürekli Piyasa Tabanlı xG Kalibrasyonu (2.5 Alt/Üst + 1X2 + KG oranlarından gerçekçi takım xG dağılımı)
             let goalScale = 1.0;
-            if (effOdds.under25 && effOdds.over25 && effOdds.under25 < effOdds.over25) {
-                goalScale = 0.72;
+            if (effOdds.over25 > 1.02 && effOdds.under25 > 1.02) {
+                const rawO = 1 / parseFloat(effOdds.over25);
+                const rawU = 1 / parseFloat(effOdds.under25);
+                const impliedOver25 = rawO / (rawO + rawU); // 0.30 .. 0.75 bandı
+                goalScale = Math.max(0.65, Math.min(1.40, 0.52 + impliedOver25 * 1.05));
+            } else if (effOdds.under25 && effOdds.over25 && effOdds.under25 < effOdds.over25) {
+                goalScale = 0.76;
             } else if (effOdds.over25 && effOdds.under25 && effOdds.over25 < effOdds.under25) {
-                goalScale = 1.15;
+                goalScale = 1.16;
             }
+
+            // KG Var/Yok piyasa sinyali ile taraf gol paylaşımını incelt
+            let bttsSpreadFactor = 1.0;
+            if (effOdds.bttsYes > 1.02 && effOdds.bttsNo > 1.02) {
+                const rawY = 1 / parseFloat(effOdds.bttsYes);
+                const rawN = 1 / parseFloat(effOdds.bttsNo);
+                const impliedBttsYes = rawY / (rawY + rawN);
+                // Piyasa KG Yok (impliedBttsYes < 0.44) diyorsa zayıf tarafın gol beklentisini düşür
+                if (impliedBttsYes < 0.44) bttsSpreadFactor = 0.75;
+                else if (impliedBttsYes > 0.58) bttsSpreadFactor = 1.15;
+            }
+
+            const totalShare = (homeImplied + awayImplied) || 1;
+            const homeShare = homeImplied / totalShare;
+            const awayShare = awayImplied / totalShare;
+            const homeUnderdogPenalty = homeShare < 0.25 ? bttsSpreadFactor : 1.0;
+            const awayUnderdogPenalty = awayShare < 0.25 ? bttsSpreadFactor : 1.0;
 
             const analysisData = {
                 homeTeam: match.homeTeam,
@@ -1406,20 +1456,28 @@ const CouponEngine = {
                 league: match.league,
                 matchDate: match.matchDate,
                 home: {
-                    goals_scored_avg: 1.4 * goalScale,
-                    goals_conceded_avg: 1.1 * goalScale,
-                    home_goals_avg: (0.7 + homeImplied * 1.7) * goalScale,
-                    home_conceded_avg: (0.5 + awayImplied * 1.3) * goalScale,
-                    last8_wins: 5, last8_draws: 2, last8_losses: 1,
-                    last5_wins: 3, last5_draws: 1, last5_losses: 1
+                    goals_scored_avg: (0.9 + homeShare * 1.1) * goalScale * homeUnderdogPenalty,
+                    goals_conceded_avg: (0.7 + awayShare * 0.9) * goalScale,
+                    home_goals_avg: (0.65 + homeImplied * 1.75) * goalScale * homeUnderdogPenalty,
+                    home_conceded_avg: (0.45 + awayImplied * 1.35) * goalScale,
+                    last8_wins: Math.min(7, Math.max(1, Math.round(2 + homeShare * 5))),
+                    last8_draws: 2,
+                    last8_losses: Math.max(1, 6 - Math.round(2 + homeShare * 5)),
+                    last5_wins: Math.min(4, Math.max(1, Math.round(1 + homeShare * 3))),
+                    last5_draws: 1,
+                    last5_losses: 1
                 },
                 away: {
-                    goals_scored_avg: 1.2 * goalScale,
-                    goals_conceded_avg: 1.3 * goalScale,
-                    away_goals_avg: (0.5 + awayImplied * 1.5) * goalScale,
-                    away_conceded_avg: (0.5 + homeImplied * 1.3) * goalScale,
-                    last8_wins: 3, last8_draws: 2, last8_losses: 3,
-                    last5_wins: 2, last5_draws: 1, last5_losses: 2
+                    goals_scored_avg: (0.75 + awayShare * 1.1) * goalScale * awayUnderdogPenalty,
+                    goals_conceded_avg: (0.75 + homeShare * 0.9) * goalScale,
+                    away_goals_avg: (0.45 + awayImplied * 1.55) * goalScale * awayUnderdogPenalty,
+                    away_conceded_avg: (0.45 + homeImplied * 1.35) * goalScale,
+                    last8_wins: Math.min(6, Math.max(1, Math.round(1 + awayShare * 5))),
+                    last8_draws: 2,
+                    last8_losses: Math.max(1, 6 - Math.round(1 + awayShare * 5)),
+                    last5_wins: Math.min(4, Math.max(1, Math.round(awayShare * 3))),
+                    last5_draws: 1,
+                    last5_losses: 2
                 },
                 odds: effOdds,
                 h2h: {}
@@ -1608,6 +1666,12 @@ const CouponEngine = {
                 reason = `Çift Poisson modelinde ilk yarı dengesi ve ikinci yarı taktik üstünlüğüyle %${cand.probability} gerçekleşme ihtimali.`;
             } else if (cand.category === 'iy_ms_surpriz') {
                 reason = `İki takımın devre arası hücum/savunma dönüşümüne göre yüksek çarpanlı (+%${cand.valueEdge}) sürpriz çevirme senaryosu.`;
+            } else if (cand.marketCode === 'KG_VAR') {
+                reason = `Derin KG Analizi: İki takımın gol üretme ihtimali ve piyasa oranları dengeli (%${cand.probability}).`;
+            } else if (cand.marketCode === 'KG_YOK') {
+                reason = `Derin KG Yok Analizi: Savunma güvenliği / tek taraflı oyun beklentisi yüksek (%${cand.probability}).`;
+            } else if (cand.category === 'handikap' || cand.marketCode?.startsWith('HMS')) {
+                reason = `Derin HDMS Analizi: Gol farkı dağılımı ve xG marjı handikap koşulunu güçlü destekliyor (%${cand.probability}).`;
             } else if (cand.category === 'gol') {
                 reason = `İki takımın toplam beklenen golü (xG) yüksek; 4 platform konsensüsü %${cons.percentage}.`;
             } else if (cand.category === 'taraf') {

@@ -48,11 +48,17 @@ const FootballAnalysis = {
         // H2H analizi
         const h2hAnalysis = this.analyzeH2H(h2h);
 
-        // Oran analizi
-        const oddsAnalysis = this.analyzeOdds(odds, poisson?.matchResult);
+        // Oran analizi (1X2 + KG + Handikaplı MS)
+        const oddsAnalysis = this.analyzeOdds(odds, poisson?.matchResult, poisson);
+
+        // Derin Karşılıklı Gol (KG Var / KG Yok) Analizi
+        const bttsAnalysis = this.analyzeBTTS(expectedGoals, poisson, odds, data);
+
+        // Derin Handikaplı Maç Sonucu (HDMS) Analizi
+        const handicapAnalysis = this.analyzeHandicap(expectedGoals, poisson, odds, data);
 
         // Faktörler
-        const factors = this.buildFactors(home, away, homeForm, awayForm, homeStrength, awayStrength, h2hAnalysis, odds);
+        const factors = this.buildFactors(home, away, homeForm, awayForm, homeStrength, awayStrength, h2hAnalysis, odds, bttsAnalysis, handicapAnalysis);
 
         return {
             error: false,
@@ -69,6 +75,8 @@ const FootballAnalysis = {
             form: { home: homeForm, away: awayForm },
             h2h: h2hAnalysis,
             odds: oddsAnalysis,
+            bttsAnalysis,
+            handicapAnalysis,
             factors,
 
             // Özet
@@ -140,9 +148,160 @@ const FootballAnalysis = {
     },
 
     /**
+     * Derin Karşılıklı Gol (KG VAR / KG YOK) Analizi
+     * Sadece kaba xG yerine: iki takımın ayrı ayrı gol atma/yememe ihtimali,
+     * piyasa KG oran dengesi, tek taraflı ezici maç tuzağı ve genç/tempolu lig riskini ölçer.
+     */
+    analyzeBTTS(expectedGoals, poisson, odds, data = {}) {
+        const btts = poisson?.btts || { yes: 50, no: 50, homeScoreProb: 70, awayScoreProb: 70, zeroZeroProb: 8 };
+        const homeXG = expectedGoals?.home || 1.2;
+        const awayXG = expectedGoals?.away || 1.0;
+        const totalXG = homeXG + awayXG;
+
+        // Piyasa BTTS oranlarından normalize gerçek olasılık
+        let marketYesProb = null;
+        let marketNoProb = null;
+        if (odds?.bttsYes > 1.02 && odds?.bttsNo > 1.02) {
+            const rawY = 1 / parseFloat(odds.bttsYes);
+            const rawN = 1 / parseFloat(odds.bttsNo);
+            const sum = rawY + rawN;
+            marketYesProb = Math.round((rawY / sum) * 1000) / 10;
+            marketNoProb = Math.round((rawN / sum) * 1000) / 10;
+        } else if (odds?.bttsYes > 1.02) {
+            marketYesProb = Math.round((100 / parseFloat(odds.bttsYes)) * 0.93 * 10) / 10;
+            marketNoProb = Math.round((100 - marketYesProb) * 10) / 10;
+        } else if (odds?.bttsNo > 1.02) {
+            marketNoProb = Math.round((100 / parseFloat(odds.bttsNo)) * 0.93 * 10) / 10;
+            marketYesProb = Math.round((100 - marketNoProb) * 10) / 10;
+        }
+
+        // Model (%55) + Piyasa (%45) harmanı (piyasa varsa gerçekçi kalibrasyon)
+        const calibratedYes = marketYesProb !== null
+            ? Math.round((btts.yes * 0.55 + marketYesProb * 0.45) * 10) / 10
+            : btts.yes;
+        const calibratedNo = Math.round((100 - calibratedYes) * 10) / 10;
+
+        // Lig ve tempo karakteri kontrolü
+        const leagueLower = String(data.league || '').toLowerCase();
+        const teamsLower = (String(data.homeTeam || '') + ' ' + String(data.awayTeam || '')).toLowerCase();
+        const isYouthOrChaosLeague = /u19|u20|u21|u23|genç|rezerv|reserves|hollanda|eredivisie|belçika|pro lig|almanya|bundesliga|avusturya|isviçre|avustralya|izlanda|norveç/.test(leagueLower + ' ' + teamsLower);
+
+        // Tek taraflı ezici maç tuzağı (Örn: 1.10 favori 3-0 kazanır, zayıf takım 0 golde kalır -> KG Var tuzağı!)
+        const isOneSidedMismatch = (homeXG >= 2.05 && awayXG < 0.78) || (awayXG >= 2.05 && homeXG < 0.78) || (odds?.home && odds.home <= 1.25 && (odds.away || 0) >= 6.5) || (odds?.away && odds.away <= 1.25 && (odds.home || 0) >= 6.5);
+        const bothTeamsScoreThreat = (homeXG >= 0.95 && awayXG >= 0.85 && (btts.homeScoreProb || 0) >= 62 && (btts.awayScoreProb || 0) >= 58);
+
+        // Kısır maç tuzağı (KG Yok favori ama iki takım da savunmada dağınıksa dikkat)
+        const marketDivYes = marketYesProb !== null ? Math.abs(btts.yes - marketYesProb) : 0;
+
+        // Güven puanları (0-100)
+        let kgVarScore = calibratedYes;
+        if (!bothTeamsScoreThreat) kgVarScore -= 14;
+        if (isOneSidedMismatch) kgVarScore -= 16;
+        if (totalXG < 2.25) kgVarScore -= 10;
+        if (odds?.under25 && odds?.over25 && odds.under25 < odds.over25 - 0.15) kgVarScore -= 8;
+        if (marketDivYes > 12) kgVarScore -= 8;
+        if (isYouthOrChaosLeague && bothTeamsScoreThreat) kgVarScore += 5;
+
+        let kgYokScore = calibratedNo;
+        if (isYouthOrChaosLeague) kgYokScore -= 18; // Genç/gollü liglerde KG Yok tehlikeli!
+        if (totalXG >= 2.65 && homeXG >= 0.85 && awayXG >= 0.85) kgYokScore -= 14;
+        if (odds?.over25 && odds?.under25 && odds.over25 < odds.under25 - 0.15 && !isOneSidedMismatch) kgYokScore -= 10;
+        if (isOneSidedMismatch && (btts.homeCleanSheetProb >= 50 || btts.awayCleanSheetProb >= 50)) kgYokScore += 6;
+        if (marketDivYes > 12) kgYokScore -= 8;
+
+        kgVarScore = Math.max(10, Math.min(95, Math.round(kgVarScore)));
+        kgYokScore = Math.max(10, Math.min(95, Math.round(kgYokScore)));
+
+        return {
+            poissonYes: btts.yes,
+            poissonNo: btts.no,
+            marketYesProb,
+            marketNoProb,
+            calibratedYes,
+            calibratedNo,
+            homeScoreProb: btts.homeScoreProb,
+            awayScoreProb: btts.awayScoreProb,
+            homeCleanSheetProb: btts.homeCleanSheetProb,
+            awayCleanSheetProb: btts.awayCleanSheetProb,
+            zeroZeroProb: btts.zeroZeroProb,
+            bothTeamsScoreThreat,
+            isOneSidedMismatch,
+            isYouthOrChaosLeague,
+            marketDivergence: Math.round(marketDivYes * 10) / 10,
+            kgVarScore,
+            kgYokScore,
+            recommendedSide: kgVarScore >= 66 && kgVarScore > kgYokScore ? 'KG_VAR' : (kgYokScore >= 68 && kgYokScore > kgVarScore ? 'KG_YOK' : 'NONE')
+        };
+    },
+
+    /**
+     * Derin Handikaplı Maç Sonucu (HDMS) Analizi
+     * Nesine MTID 268 handikap çizgisindeki (SOV: -2, -1, +1, +2) fark olasılıklarını ve tuzakları analiz eder.
+     */
+    analyzeHandicap(expectedGoals, poisson, odds, data = {}) {
+        const sov = (odds && odds.hndSov !== undefined && odds.hndSov !== null) ? parseFloat(odds.hndSov) : null;
+        if (sov === null || isNaN(sov) || !poisson?.scoreMatrix) {
+            return { available: false };
+        }
+
+        const hndProbs = PoissonModel.calculateHandicap(poisson.scoreMatrix, sov);
+        const margins = poisson.marginDistribution || PoissonModel.calculateMarginDistribution(poisson.scoreMatrix);
+
+        let marketH1 = null, marketHX = null, marketH2 = null;
+        if (odds.hnd1 > 1.02 && odds.hndX > 1.02 && odds.hnd2 > 1.02) {
+            const r1 = 1 / parseFloat(odds.hnd1);
+            const rX = 1 / parseFloat(odds.hndX);
+            const r2 = 1 / parseFloat(odds.hnd2);
+            const sum = r1 + rX + r2;
+            marketH1 = Math.round((r1 / sum) * 1000) / 10;
+            marketHX = Math.round((rX / sum) * 1000) / 10;
+            marketH2 = Math.round((r2 / sum) * 1000) / 10;
+        }
+
+        const calH1 = marketH1 !== null ? Math.round((hndProbs.home * 0.55 + marketH1 * 0.45) * 10) / 10 : hndProbs.home;
+        const calHX = marketHX !== null ? Math.round((hndProbs.draw * 0.55 + marketHX * 0.45) * 10) / 10 : hndProbs.draw;
+        const calH2 = marketH2 !== null ? Math.round((hndProbs.away * 0.55 + marketH2 * 0.45) * 10) / 10 : hndProbs.away;
+
+        const homeXG = expectedGoals?.home || 1.2;
+        const awayXG = expectedGoals?.away || 1.0;
+        const xgDiff = Math.round((homeXG - awayXG) * 100) / 100;
+        const totalXG = homeXG + awayXG;
+
+        // Handikap tek farkla kaçma (trap) riski kontrolü
+        const oneGoalMarginTrapForH1 = (sov === -1 && (margins.homeBy1 || 0) >= 24) || (sov === -2 && ((margins.homeBy1 || 0) + (poisson.handicaps?.['-2']?.draw || 0)) >= 38);
+        const oneGoalMarginTrapForH2 = (sov === 1 && (margins.awayBy1 || 0) >= 24) || (sov === 2 && ((margins.awayBy1 || 0) + (poisson.handicaps?.['2']?.draw || 0)) >= 38);
+
+        const divH1 = marketH1 !== null ? Math.abs(hndProbs.home - marketH1) : 0;
+        const divH2 = marketH2 !== null ? Math.abs(hndProbs.away - marketH2) : 0;
+
+        let h1Safe = calH1 >= 60 && odds.hnd1 >= 1.25;
+        if (sov < 0 && (xgDiff < Math.abs(sov) + 0.20 || totalXG < 2.35 || oneGoalMarginTrapForH1 || divH1 > 13)) h1Safe = false;
+        if (sov > 0 && (xgDiff < -0.10 || divH1 > 13)) h1Safe = false;
+
+        let h2Safe = calH2 >= 60 && odds.hnd2 >= 1.25;
+        if (sov > 0 && ((-xgDiff) < Math.abs(sov) + 0.20 || totalXG < 2.35 || oneGoalMarginTrapForH2 || divH2 > 13)) h2Safe = false;
+        if (sov < 0 && (xgDiff > 0.10 || divH2 > 13)) h2Safe = false;
+
+        return {
+            available: true,
+            sov,
+            label: sov < 0 ? ('HND 0:' + Math.abs(sov)) : ('HND ' + sov + ':0'),
+            model: hndProbs,
+            market: { h1: marketH1, hX: marketHX, h2: marketH2 },
+            calibrated: { h1: calH1, hX: calHX, h2: calH2 },
+            margins,
+            xgDiff,
+            oneGoalMarginTrapForH1,
+            oneGoalMarginTrapForH2,
+            h1Safe,
+            h2Safe
+        };
+    },
+
+    /**
      * Oran analizi & value tespiti
      */
-    analyzeOdds(odds, modelResult) {
+    analyzeOdds(odds, modelResult, poisson = null) {
         if (!odds || !modelResult) return null;
 
         const analysis = {};
@@ -188,6 +347,24 @@ const FootballAnalysis = {
             analysis.margin = Math.round(Statistics.calculateMargin(odds.home, odds.draw, odds.away) * 100) / 100;
         }
 
+        // KG Var / Yok oran analizi
+        if (odds.bttsYes && poisson?.btts?.yes) {
+            analysis.bttsYes = {
+                odds: odds.bttsYes,
+                impliedProb: Math.round(Statistics.oddsToImpliedProbability(odds.bttsYes) * 100) / 100,
+                modelProb: poisson.btts.yes,
+                valueDiff: Math.round(Statistics.calculateValue(poisson.btts.yes, odds.bttsYes) * 100) / 100
+            };
+        }
+        if (odds.bttsNo && poisson?.btts?.no) {
+            analysis.bttsNo = {
+                odds: odds.bttsNo,
+                impliedProb: Math.round(Statistics.oddsToImpliedProbability(odds.bttsNo) * 100) / 100,
+                modelProb: poisson.btts.no,
+                valueDiff: Math.round(Statistics.calculateValue(poisson.btts.no, odds.bttsNo) * 100) / 100
+            };
+        }
+
         // Value bet var mı?
         analysis.hasValueBet = [analysis.home, analysis.draw, analysis.away]
             .filter(Boolean).some(a => a.isValue);
@@ -198,7 +375,7 @@ const FootballAnalysis = {
     /**
      * Faktörler listesi oluştur
      */
-    buildFactors(home, away, homeForm, awayForm, homeStr, awayStr, h2h, odds) {
+    buildFactors(home, away, homeForm, awayForm, homeStr, awayStr, h2h, odds, bttsAnalysis = null, handicapAnalysis = null) {
         const factors = [];
 
         // Form (Son 8 Maç)
@@ -232,6 +409,23 @@ const FootballAnalysis = {
         // Gol beklentisi yüksek
         const totalXG = (homeStr.venueGoals || 0) + (awayStr.venueGoals || 0);
         if (totalXG > 3) factors.push({ icon: '⚽', text: `Yüksek gol beklentisi (${totalXG.toFixed(1)} gol)`, impact: 'neutral' });
+
+        // Derin KG & HDMS faktörleri
+        if (bttsAnalysis) {
+            if (bttsAnalysis.isOneSidedMismatch) {
+                factors.push({ icon: '⚠️', text: 'KG VAR Tuzağı: Tek taraflı favori maçta zayıf ekip gol bulamayabilir', impact: 'negative' });
+            } else if (bttsAnalysis.bothTeamsScoreThreat && bttsAnalysis.calibratedYes >= 62) {
+                factors.push({ icon: '🔥', text: `Güçlü KG VAR Uyumu (%${bttsAnalysis.calibratedYes}): İki takımın da gol tehdidi yüksek`, impact: 'positive' });
+            }
+            if (bttsAnalysis.isYouthOrChaosLeague) {
+                factors.push({ icon: '🚨', text: 'KG YOK Riski: Yüksek tempolu / genç kategori ligi', impact: 'negative' });
+            }
+        }
+        if (handicapAnalysis?.available) {
+            if (handicapAnalysis.oneGoalMarginTrapForH1 || handicapAnalysis.oneGoalMarginTrapForH2) {
+                factors.push({ icon: '⚠️', text: `HDMS (${handicapAnalysis.label}) Tek Fark Riski: Maç tek gollü galibiyette kalabilir`, impact: 'negative' });
+            }
+        }
 
         return factors;
     },

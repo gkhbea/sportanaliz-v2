@@ -346,34 +346,81 @@ app.whenReady().then(async () => {
                             matchRow.scrollIntoView({ block: 'center' });
                             await new Promise(r => setTimeout(r, 700));
 
-                            // Butonları topla
-                            const buttons = Array.from(matchRow.querySelectorAll('button'));
-                            const oddButtons = buttons.filter(b => /^\\d+\\.\\d{2}$/.test((b.innerText || '').trim()));
-
+                            // 1. Nesine Resmi Market Seçici (ASLA yanlış kolona / Hnd. MS veya KG ye kayma yapmaz!)
+                            const mCode = String(pick.marketCode || '').toUpperCase();
+                            const mainTestIdMap = {
+                                'MS1': 'odd_Maç Sonucu_1', 'MS_1': 'odd_Maç Sonucu_1',
+                                'MSX': 'odd_Maç Sonucu_X', 'MS_X': 'odd_Maç Sonucu_X',
+                                'MS2': 'odd_Maç Sonucu_2', 'MS_2': 'odd_Maç Sonucu_2',
+                                '2.5ALT': 'odd_2,5 Gol_Alt', 'UNDER25': 'odd_2,5 Gol_Alt',
+                                '2.5UST': 'odd_2,5 Gol_Üst', 'OVER25': 'odd_2,5 Gol_Üst', 'OVER_25': 'odd_2,5 Gol_Üst',
+                                'HMS1': 'odd_Handikaplı Maç Sonucu_1', 'HND1': 'odd_Handikaplı Maç Sonucu_1',
+                                'HMSX': 'odd_Handikaplı Maç Sonucu_X', 'HNDX': 'odd_Handikaplı Maç Sonucu_X',
+                                'HMS2': 'odd_Handikaplı Maç Sonucu_2', 'HND2': 'odd_Handikaplı Maç Sonucu_2',
+                                'CS1X': 'odd_Çifte Şans_1-X', 'DC_1X': 'odd_Çifte Şans_1-X',
+                                'CS12': 'odd_Çifte Şans_1-2', 'DC_12': 'odd_Çifte Şans_1-2',
+                                'CSX2': 'odd_Çifte Şans_X-2', 'DC_X2': 'odd_Çifte Şans_X-2',
+                                'KG_VAR': 'odd_Karş. Gol_Var', 'BTTS_Y': 'odd_Karş. Gol_Var',
+                                'KG_YOK': 'odd_Karş. Gol_Yok', 'BTTS_N': 'odd_Karş. Gol_Yok'
+                            };
+                            
                             let targetBtn = null;
-                            // 1. Birebir oran eşleşmesi
-                            targetBtn = oddButtons.find(b => b.innerText.trim() === String(pick.odd));
+                            const isNumericOddBtn = (el) => el && /^\\d+\\.\\d{2}$/.test((el.innerText || '').trim());
+                            const exactTestId = mainTestIdMap[mCode];
+                            if (exactTestId) {
+                                const el = matchRow.querySelector('button[data-testid="' + exactTestId + '"]') ||
+                                           matchRow.querySelector('button[data-test-id="' + exactTestId + '"]');
+                                if (isNumericOddBtn(el)) targetBtn = el;
+                            } else {
+                                // Ana tabloda olmayan ek marketler (1.5 ÜST, 3.5 ALT, İY 0.5 ÜST, İY/MS) için + panelini aç
+                                const moreTrigger = matchRow.querySelector('[data-test-id="' + matchCode + '_m"] button, [data-test-id="' + matchCode + '_m"] a, [data-test-id="' + matchCode + '_m"]');
+                                if (moreTrigger) {
+                                    const beforeDrawerBtns = new Set(Array.from(document.querySelectorAll('button[data-testid^="odd_"]')));
+                                    try { moreTrigger.click(); } catch (e) {}
+                                    await new Promise(r => setTimeout(r, 900));
+                                    const newDrawerBtns = Array.from(document.querySelectorAll('button[data-testid^="odd_"]')).filter(b => !beforeDrawerBtns.has(b) && isNumericOddBtn(b));
+                                    const drawerSearchList = newDrawerBtns.length > 0 ? newDrawerBtns : Array.from(document.querySelectorAll('button[data-testid^="odd_"]')).filter(b => !matchRow.contains(b) && isNumericOddBtn(b));
 
-                            // 2. Oran dalgalanmışsa market türüne göre hedefle
-                            if (!targetBtn && oddButtons.length >= 3) {
-                                if (pick.marketCode === 'MS1') targetBtn = oddButtons[0];
-                                else if (pick.marketCode === 'MSX' && oddButtons.length >= 2) targetBtn = oddButtons[1];
-                                else if (pick.marketCode === 'MS2' && oddButtons.length >= 3) targetBtn = oddButtons[2];
-                                else if ((pick.marketCode === 'OVER25' || pick.marketCode === 'OVER15') && oddButtons.length >= 5) targetBtn = oddButtons[4];
-                                else if (pick.marketCode === 'UNDER25' && oddButtons.length >= 4) targetBtn = oddButtons[3];
-                                else if (pick.marketCode === 'CS1X' && oddButtons.length >= 9) targetBtn = oddButtons[8];
-                                else if (pick.marketCode === 'CSX2' && oddButtons.length >= 11) targetBtn = oddButtons[10];
-                                else {
-                                    // En yakın oran
-                                    targetBtn = oddButtons.reduce((closest, curr) => {
-                                        const cDiff = Math.abs(parseFloat(curr.innerText.trim()) - targetOddNum);
-                                        const bestDiff = Math.abs(parseFloat(closest.innerText.trim()) - targetOddNum);
-                                        return cDiff < bestDiff ? curr : closest;
-                                    }, oddButtons[0]);
+                                    const drawerTestIds = ({
+                                        '1.5UST': ['odd_1,5 Gol_Üst', 'odd_Toplam Gol 1,5_Üst', 'odd_1.5 Gol Alt/Üst_Üst'],
+                                        'OVER_15': ['odd_1,5 Gol_Üst', 'odd_Toplam Gol 1,5_Üst'],
+                                        '1.5ALT': ['odd_1,5 Gol_Alt', 'odd_Toplam Gol 1,5_Alt'],
+                                        '3.5ALT': ['odd_3,5 Gol_Alt', 'odd_Toplam Gol 3,5_Alt'],
+                                        '3.5UST': ['odd_3,5 Gol_Üst', 'odd_Toplam Gol 3,5_Üst'],
+                                        'IY0.5UST': ['odd_1. Yarı 0,5 Gol_Üst', 'odd_İlk Yarı 0,5 Gol_Üst', 'odd_1.Y. 0,5 Gol_Üst'],
+                                        'HT_05_OVER': ['odd_1. Yarı 0,5 Gol_Üst', 'odd_İlk Yarı 0,5 Gol_Üst', 'odd_1.Y. 0,5 Gol_Üst'],
+                                        'IY1': ['odd_1. Yarı Sonucu_1', 'odd_İlk Yarı Sonucu_1'],
+                                        'IYX': ['odd_1. Yarı Sonucu_X', 'odd_İlk Yarı Sonucu_X'],
+                                        'IY2': ['odd_1. Yarı Sonucu_2', 'odd_İlk Yarı Sonucu_2'],
+                                        'HT1_FT1': ['odd_İlk Yarı / Maç Sonucu_1/1', 'odd_İY / MS_1/1'],
+                                        'HTX_FT1': ['odd_İlk Yarı / Maç Sonucu_X/1', 'odd_İY / MS_X/1'],
+                                        'HTX_FT2': ['odd_İlk Yarı / Maç Sonucu_X/2', 'odd_İY / MS_X/2'],
+                                        'HT2_FT2': ['odd_İlk Yarı / Maç Sonucu_2/2', 'odd_İY / MS_2/2'],
+                                        'HT1_FT2': ['odd_İlk Yarı / Maç Sonucu_1/2', 'odd_İY / MS_1/2'],
+                                        'HT2_FT1': ['odd_İlk Yarı / Maç Sonucu_2/1', 'odd_İY / MS_2/1']
+                                    })[mCode] || [];
+
+                                    for (const dtid of drawerTestIds) {
+                                        const found = drawerSearchList.find(b => b.getAttribute('data-testid') === dtid);
+                                        if (found) { targetBtn = found; break; }
+                                    }
+
+                                    if (!targetBtn) {
+                                        if (mCode === '1.5UST' || mCode === 'OVER_15') targetBtn = drawerSearchList.find(b => /1[,.]5.*Üst/i.test(b.getAttribute('data-testid') || ''));
+                                        else if (mCode === '3.5ALT') targetBtn = drawerSearchList.find(b => /3[,.]5.*Alt/i.test(b.getAttribute('data-testid') || ''));
+                                        else if (mCode === 'IY0.5UST' || mCode === 'HT_05_OVER') targetBtn = drawerSearchList.find(b => /(1\\.|İlk)\\s*Yarı.*0[,.]5.*Üst/i.test(b.getAttribute('data-testid') || ''));
+                                        else if (mCode.startsWith('HT') && mCode.includes('_FT')) {
+                                            const pair = mCode.replace('HT', '').replace('_FT', '/');
+                                            targetBtn = drawerSearchList.find(b => (b.getAttribute('data-testid') || '').includes(pair) && /(İlk Yarı|İY)/i.test(b.getAttribute('data-testid') || ''));
+                                        }
+                                    }
                                 }
                             }
-
-                            if (targetBtn) {
+                            
+                            if (!targetBtn) {
+                                console.warn('Hedef market butonu bulunamadı veya kapalı, yanlış bahis basılmamak için atlandı: ' + matchCode + ' [' + mCode + ']');
+                            }
+                                                        if (targetBtn) {
                                 targetBtn.click();
                                 added = true;
                                 selectedPicks.push({

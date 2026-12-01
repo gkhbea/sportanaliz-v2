@@ -206,6 +206,8 @@ const NesineService = {
                 odds: odds,
                 editorChoices: editorChoices,
                 hasHtFtMarket: !!(odds.htft && Object.keys(odds.htft).length >= 9),
+                hasBttsMarket: !!(odds.bttsYes && odds.bttsNo),
+                hasHandicapMarket: !!(odds.hndLines && odds.hndLines.length > 0),
                 rawData: {
                     eventCode: event.C,
                     eventVersion: event.EV,
@@ -243,7 +245,12 @@ const NesineService = {
             firstHalfDraw: null,
             firstHalfAway: null,
             firstHalfUnder15: null,
-            firstHalfOver15: null
+            firstHalfOver15: null,
+            hndSov: null,
+            hnd1: null,
+            hndX: null,
+            hnd2: null,
+            hndLines: []
         };
 
         try {
@@ -362,6 +369,25 @@ const NesineService = {
                         });
                     }
 
+                    // MTID 268: Handikaplı Maç Sonucu (HDMS — HND 1 / X / 2, SOV: -2, -1, +1, +2)
+                    if (mtid === 268 && Array.isArray(oca) && sov !== undefined && sov !== null) {
+                        const sovNum = parseFloat(sov);
+                        if (!isNaN(sovNum) && sovNum !== 0) {
+                            const line = { sov: sovNum, h1: null, hX: null, h2: null };
+                            oca.forEach(o => {
+                                const val = parseFloat(o.O || o.Odds || 0);
+                                if (val > 1) {
+                                    if (o.N === 1) line.h1 = val;
+                                    else if (o.N === 2) line.hX = val;
+                                    else if (o.N === 3) line.h2 = val;
+                                }
+                            });
+                            if (line.h1 || line.hX || line.h2) {
+                                odds.hndLines.push(line);
+                            }
+                        }
+                    }
+
                     // MTID 142 (Basketbol Maç Kazananı - Beraberliksiz)
                     // MTID 182 (Tenis Maç Kazananı)
                     if ((mtid === 142 || mtid === 182) && Array.isArray(oca)) {
@@ -374,6 +400,23 @@ const NesineService = {
                         });
                     }
                 });
+            }
+
+            // Handikaplı Maç Sonucu: Nesine ana tabloda gösterilen en dengeli HND satırını seç
+            if (odds.hndLines.length > 0) {
+                const sortedLines = [...odds.hndLines].sort((a, b) => {
+                    const aValid = (a.h1 > 1.05 && a.hX > 1.05 && a.h2 > 1.05) ? 0 : 1;
+                    const bValid = (b.h1 > 1.05 && b.hX > 1.05 && b.h2 > 1.05) ? 0 : 1;
+                    if (aValid !== bValid) return aValid - bValid;
+                    const aDiff = Math.abs((a.h1 || 99) - (a.h2 || 99));
+                    const bDiff = Math.abs((b.h1 || 99) - (b.h2 || 99));
+                    return aDiff - bDiff;
+                });
+                const mainHnd = sortedLines[0];
+                odds.hndSov = mainHnd.sov;
+                odds.hnd1 = mainHnd.h1;
+                odds.hndX = mainHnd.hX;
+                odds.hnd2 = mainHnd.h2;
             }
 
             // Çifte Şans fallback (Eğer bültende MTID 3 açılmamışsa 1X2 üzerinden türet)

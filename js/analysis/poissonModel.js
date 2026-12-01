@@ -29,8 +29,17 @@ const PoissonModel = {
         // Alt/Üst olasılıkları
         const overUnder = this.calculateOverUnder(scoreMatrix, [1.5, 2.5, 3.5, 4.5]);
 
-        // Karşılıklı gol
+        // Karşılıklı gol (derin analiz metrikleriyle)
         const btts = this.calculateBTTS(scoreMatrix);
+
+        // Handikaplı Maç Sonucu (HDMS) olasılıkları (-2, -1, +1, +2) ve gol farkı dağılımı
+        const handicaps = {
+            '-2': this.calculateHandicap(scoreMatrix, -2),
+            '-1': this.calculateHandicap(scoreMatrix, -1),
+            '1': this.calculateHandicap(scoreMatrix, 1),
+            '2': this.calculateHandicap(scoreMatrix, 2)
+        };
+        const marginDistribution = this.calculateMarginDistribution(scoreMatrix);
 
         // En olası skorlar
         const topScores = this.getTopScores(scoreMatrix, 10);
@@ -56,6 +65,8 @@ const PoissonModel = {
             matchResult,
             overUnder,
             btts,
+            handicaps,
+            marginDistribution,
             topScores,
             halfTimeFullTime,
             firstHalf: {
@@ -151,15 +162,41 @@ const PoissonModel = {
 
     /**
      * Skor olasılık matrisi (0-0'dan maxGoals-maxGoals'a)
+     * Dixon-Coles düşük skor korelasyon düzeltmesi (rho = -0.06) ile
+     * 0-0, 1-0, 0-1, 1-1 skorlarının gerçekçi KG ve Handikap dağılımını sağlar.
      */
     buildScoreMatrix(homeLambda, awayLambda, maxGoals = this.MAX_GOALS) {
+        const rho = -0.06;
         const matrix = [];
+        let sum = 0;
+
         for (let h = 0; h <= maxGoals; h++) {
             matrix[h] = [];
+            const homeProb = (typeof Statistics !== 'undefined' && Statistics.poissonProbability)
+                ? Statistics.poissonProbability(homeLambda, h)
+                : this._localPoisson(homeLambda, h);
+
             for (let a = 0; a <= maxGoals; a++) {
-                const homeProb = Statistics.poissonProbability(homeLambda, h);
-                const awayProb = Statistics.poissonProbability(awayLambda, a);
-                matrix[h][a] = Math.round(homeProb * awayProb * 10000) / 10000;
+                const awayProb = (typeof Statistics !== 'undefined' && Statistics.poissonProbability)
+                    ? Statistics.poissonProbability(awayLambda, a)
+                    : this._localPoisson(awayLambda, a);
+
+                let tau = 1.0;
+                if (h === 0 && a === 0) tau = Math.max(0.55, Math.min(1.30, 1 - homeLambda * awayLambda * rho));
+                else if (h === 1 && a === 0) tau = Math.max(0.65, Math.min(1.25, 1 + awayLambda * rho));
+                else if (h === 0 && a === 1) tau = Math.max(0.65, Math.min(1.25, 1 + homeLambda * rho));
+                else if (h === 1 && a === 1) tau = Math.max(0.75, Math.min(1.25, 1 - rho));
+
+                const raw = homeProb * awayProb * tau;
+                matrix[h][a] = raw;
+                sum += raw;
+            }
+        }
+
+        const normFactor = sum || 1;
+        for (let h = 0; h <= maxGoals; h++) {
+            for (let a = 0; a <= maxGoals; a++) {
+                matrix[h][a] = Math.round((matrix[h][a] / normFactor) * 10000) / 10000;
             }
         }
         return matrix;
@@ -215,23 +252,106 @@ const PoissonModel = {
     },
 
     /**
-     * Karşılıklı Gol (BTTS)
+     * Karşılıklı Gol (BTTS) ve Gol Yememe / Sıfır Riski Detayları
      */
     calculateBTTS(matrix) {
         let bttsYes = 0;
+        let homeZeroProb = 0;
+        let awayZeroProb = 0;
+        let homeWinToNil = 0;
+        let awayWinToNil = 0;
+        const zeroZero = matrix[0]?.[0] || 0;
         const maxH = matrix.length - 1;
 
-        for (let h = 1; h <= maxH; h++) {
+        for (let h = 0; h <= maxH; h++) {
             const maxA = matrix[h].length - 1;
-            for (let a = 1; a <= maxA; a++) {
-                bttsYes += matrix[h][a];
+            for (let a = 0; a <= maxA; a++) {
+                const p = matrix[h][a];
+                if (h >= 1 && a >= 1) bttsYes += p;
+                if (h === 0) {
+                    homeZeroProb += p;
+                    if (a >= 1) awayWinToNil += p;
+                }
+                if (a === 0) {
+                    awayZeroProb += p;
+                    if (h >= 1) homeWinToNil += p;
+                }
+            }
+        }
+
+        const total = this._matrixSum(matrix) || 1;
+        const yesPct = Math.round((bttsYes / total) * 10000) / 100;
+        const noPct = Math.round(((total - bttsYes) / total) * 10000) / 100;
+        const homeScorePct = Math.round(((total - homeZeroProb) / total) * 10000) / 100;
+        const awayScorePct = Math.round(((total - awayZeroProb) / total) * 10000) / 100;
+
+        return {
+            yes: yesPct,
+            no: noPct,
+            homeScoreProb: homeScorePct,
+            awayScoreProb: awayScorePct,
+            homeCleanSheetProb: Math.round((awayZeroProb / total) * 10000) / 100,
+            awayCleanSheetProb: Math.round((homeZeroProb / total) * 10000) / 100,
+            zeroZeroProb: Math.round((zeroZero / total) * 10000) / 100,
+            homeWinToNilProb: Math.round((homeWinToNil / total) * 10000) / 100,
+            awayWinToNilProb: Math.round((awayWinToNil / total) * 10000) / 100
+        };
+    },
+
+    /**
+     * Handikaplı Maç Sonucu (HDMS) Olasılıkları
+     * sov: Ev sahibi golüne eklenen handikap (-1 = 0:1, -2 = 0:2, +1 = 1:0, +2 = 2:0)
+     */
+    calculateHandicap(matrix, sov = -1) {
+        let h1 = 0, hX = 0, h2 = 0;
+        const maxH = matrix.length - 1;
+
+        for (let h = 0; h <= maxH; h++) {
+            const maxA = matrix[h].length - 1;
+            for (let a = 0; a <= maxA; a++) {
+                const adjH = h + sov;
+                if (adjH > a) h1 += matrix[h][a];
+                else if (adjH === a) hX += matrix[h][a];
+                else h2 += matrix[h][a];
+            }
+        }
+
+        const total = h1 + hX + h2 || 1;
+        return {
+            sov,
+            home: Math.round((h1 / total) * 10000) / 100,
+            draw: Math.round((hX / total) * 10000) / 100,
+            away: Math.round((h2 / total) * 10000) / 100
+        };
+    },
+
+    /**
+     * Galibiyet Farkı Dağılımı (HDMS riski ölçümü için)
+     */
+    calculateMarginDistribution(matrix) {
+        let homeBy2Plus = 0, homeBy1 = 0, draw = 0, awayBy1 = 0, awayBy2Plus = 0;
+        const maxH = matrix.length - 1;
+
+        for (let h = 0; h <= maxH; h++) {
+            const maxA = matrix[h].length - 1;
+            for (let a = 0; a <= maxA; a++) {
+                const diff = h - a;
+                const p = matrix[h][a];
+                if (diff >= 2) homeBy2Plus += p;
+                else if (diff === 1) homeBy1 += p;
+                else if (diff === 0) draw += p;
+                else if (diff === -1) awayBy1 += p;
+                else awayBy2Plus += p;
             }
         }
 
         const total = this._matrixSum(matrix) || 1;
         return {
-            yes: Math.round((bttsYes / total) * 10000) / 100,
-            no: Math.round(((total - bttsYes) / total) * 10000) / 100
+            homeBy2Plus: Math.round((homeBy2Plus / total) * 10000) / 100,
+            homeBy1: Math.round((homeBy1 / total) * 10000) / 100,
+            draw: Math.round((draw / total) * 10000) / 100,
+            awayBy1: Math.round((awayBy1 / total) * 10000) / 100,
+            awayBy2Plus: Math.round((awayBy2Plus / total) * 10000) / 100
         };
     },
 

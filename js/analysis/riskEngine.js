@@ -135,6 +135,22 @@ const RiskEngine = {
             warnings.push('ℹ️ H2H verisi mevcut değil. Karşılıklı performans değerlendirilemedi.');
         }
 
+        if (result.bttsAnalysis) {
+            if (result.bttsAnalysis.isOneSidedMismatch) {
+                warnings.push('⚠️ KG VAR Riski: Ağır favori maçı — deplasman/zayıf takım gol atamadan kaybedebilir.');
+            }
+            if (result.bttsAnalysis.isYouthOrChaosLeague) {
+                warnings.push('⚠️ KG YOK Riski: U21/Genç veya yüksek gollü liglerde KG Yok yüksek hata verir.');
+            }
+            if (result.bttsAnalysis.marketDivergence > 12) {
+                warnings.push(`⚠️ Piyasa Sapması: KG model tahmini ile oranlar arasında %${result.bttsAnalysis.marketDivergence} fark var.`);
+            }
+        }
+
+        if (result.handicapAnalysis?.available && (result.handicapAnalysis.oneGoalMarginTrapForH1 || result.handicapAnalysis.oneGoalMarginTrapForH2)) {
+            warnings.push(`⚠️ HDMS (${result.handicapAnalysis.label}) Riski: Tek gollü galibiyet ihtimali yüksek, handikap kuponu kırılgan.`);
+        }
+
         // Her zaman göster
         warnings.push('⚠️ Bu analiz istatistiksel modellerden üretilmiştir. Kesin sonuç garantisi vermez.');
 
@@ -155,6 +171,54 @@ const RiskEngine = {
             return { text: 'Nötr — Dikkatli Değerlendirin', type: 'neutral' };
         }
         return { text: 'Riskli — Ek Araştırma Önerilir', type: 'negative' };
+    },
+
+    /**
+     * Spesifik market için derin risk ve kupona uygunluk denetimi (KG VAR / KG YOK / HDMS)
+     */
+    evaluateMarketRisk(result, marketCode) {
+        if (!result) return { safe: true, penalty: 0, reason: '' };
+        const code = String(marketCode || '').toUpperCase();
+
+        if (code === 'KG_VAR' || code === 'BTTS_Y') {
+            const ba = result.bttsAnalysis;
+            if (!ba) return { safe: true, penalty: 0, reason: '' };
+            if (ba.isOneSidedMismatch) return { safe: false, penalty: 20, reason: 'Tek taraflı maç tuzağı (KG VAR riskli)' };
+            if (!ba.bothTeamsScoreThreat) return { safe: false, penalty: 15, reason: 'İki takımın da minimum xG gol eşiği sağlanmadı' };
+            if (ba.marketDivergence > 12) return { safe: false, penalty: 12, reason: 'Piyasa KG oranlarıyla model arasında yüksek sapma' };
+            return { safe: ba.kgVarScore >= 64, penalty: 0, reason: 'İki takımın da gol üretme metrikleri onaylı' };
+        }
+
+        if (code === 'KG_YOK' || code === 'BTTS_N') {
+            const ba = result.bttsAnalysis;
+            if (!ba) return { safe: true, penalty: 0, reason: '' };
+            if (ba.isYouthOrChaosLeague) return { safe: false, penalty: 25, reason: 'Genç/Yüksek gollü ligde KG YOK yasaklı' };
+            if (ba.bothTeamsScoreThreat && ba.calibratedYes >= 50) return { safe: false, penalty: 18, reason: 'İki takımın da gol bulma ihtimali yüksek' };
+            if (ba.marketDivergence > 12) return { safe: false, penalty: 12, reason: 'Piyasa KG Yok oranıyla sapma yüksek' };
+            return { safe: ba.kgYokScore >= 66, penalty: 0, reason: 'En az bir ekibin gol bulamama ihtimali yüksek' };
+        }
+
+        if (code.startsWith('HMS') || code.startsWith('HND')) {
+            const ha = result.handicapAnalysis;
+            if (!ha || !ha.available) return { safe: false, penalty: 20, reason: 'Resmi handikap (MTID 268) verisi yok' };
+            if (code === 'HMSX' || code === 'HNDX') return { safe: false, penalty: 30, reason: 'Tam fark beraberliği (HND X) aşırı yüksek varyanslıdır' };
+            if (code === 'HMS1' || code === 'HND1') {
+                return {
+                    safe: ha.h1Safe,
+                    penalty: ha.h1Safe ? 0 : 20,
+                    reason: ha.h1Safe ? `${ha.label} handikap üstünlüğü ve fark dağılımı onaylı` : 'Handikap 1 fark/xG marjı yetersiz'
+                };
+            }
+            if (code === 'HMS2' || code === 'HND2') {
+                return {
+                    safe: ha.h2Safe,
+                    penalty: ha.h2Safe ? 0 : 20,
+                    reason: ha.h2Safe ? `${ha.label} handikap koruma marjı onaylı` : 'Handikap 2 koruma marjı yetersiz'
+                };
+            }
+        }
+
+        return { safe: true, penalty: 0, reason: '' };
     }
 };
 

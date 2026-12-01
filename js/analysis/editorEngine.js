@@ -314,10 +314,32 @@ const EditorEngine = {
             }
         }
 
-        // Karşılıklı Gol
-        if (btts.yes) {
-            addCandidate('KG_VAR', 'Karşılıklı Gol Var', 'KG VAR', btts.yes, odds.bttsYes, 'gol');
-            addCandidate('KG_YOK', 'Karşılıklı Gol Yok', 'KG YOK', btts.no, odds.bttsNo, 'gol');
+        // Karşılıklı Gol (KG VAR / KG YOK) — Sıkılaştırılmış Çok Katmanlı Analiz
+        const bttsAnal = analysis.bttsAnalysis || {};
+        if (btts.yes && odds.bttsYes && odds.bttsYes > 1.05) {
+            const varProb = bttsAnal.calibratedYes || btts.yes;
+            const varSafe = !bttsAnal.isOneSidedMismatch && bttsAnal.bothTeamsScoreThreat !== false && (bttsAnal.kgVarScore === undefined || bttsAnal.kgVarScore >= 60);
+            if (varSafe && varProb >= 58) {
+                addCandidate('KG_VAR', 'Karşılıklı Gol Var', 'KG VAR', varProb, odds.bttsYes, 'gol');
+            }
+        }
+        if (btts.no && odds.bttsNo && odds.bttsNo > 1.05) {
+            const yokProb = bttsAnal.calibratedNo || btts.no;
+            const yokSafe = !bttsAnal.isYouthOrChaosLeague && (!bttsAnal.bothTeamsScoreThreat || yokProb >= 62) && (bttsAnal.kgYokScore === undefined || bttsAnal.kgYokScore >= 64);
+            if (yokSafe && yokProb >= 60) {
+                addCandidate('KG_YOK', 'Karşılıklı Gol Yok', 'KG YOK', yokProb, odds.bttsNo, 'gol');
+            }
+        }
+
+        // Handikaplı Maç Sonucu (HDMS — MTID 268) — Yalnızca Sıkı Fark & xG Marjı Geçen Maçlarda
+        const hndAnal = analysis.handicapAnalysis;
+        if (hndAnal && hndAnal.available) {
+            if (hndAnal.h1Safe && odds.hnd1 >= 1.25 && hndAnal.calibrated.h1 >= 62) {
+                addCandidate('HMS1', `Handikaplı MS 1 (${hndAnal.label})`, `Hnd. MS 1 (${hndAnal.label})`, hndAnal.calibrated.h1, odds.hnd1, 'handikap');
+            }
+            if (hndAnal.h2Safe && odds.hnd2 >= 1.25 && hndAnal.calibrated.h2 >= 62) {
+                addCandidate('HMS2', `Handikaplı MS 2 (${hndAnal.label})`, `Hnd. MS 2 (${hndAnal.label})`, hndAnal.calibrated.h2, odds.hnd2, 'handikap');
+            }
         }
 
         // ---- İlk Yarı (İY) Marketleri ----
@@ -375,20 +397,10 @@ const EditorEngine = {
         }
 
         // ---- Resmi İddaa Marketleri (Nesine & Bilyoner Programına Uygun) ----
-        // Kullanıcı Kuralı: İddaa programında korner ve sarı kart bulunmadığından İlk Yarı, 1.5 Üst ve Çifte Şans üretilir
-        const leagueLower = (match.league || analysis.league || '').toLowerCase();
-        const isHighTempoLeague = leagueLower.includes('premier') || leagueLower.includes('almanya') || leagueLower.includes('bundesliga') || leagueLower.includes('hollanda') || leagueLower.includes('isviçre') || leagueLower.includes('avusturya') || totalXg >= 2.6;
-
-        // İlk Yarı 0.5 Üst Tahmini
-        const ht05Prob = isHighTempoLeague ? 84 : (totalXg >= 2.4 ? 78 : 72);
-        const ht05Odd = +(100 / (ht05Prob * 0.72)).toFixed(2);
-        addCandidate('HT_05_OVER', 'İlk Yarı 0.5 Üst', 'İY 0.5 ÜST', ht05Prob, Math.min(1.55, Math.max(1.22, ht05Odd)), 'gol');
-
-        // 1.5 Gol Üstü Tahmini
-        if (totalXg >= 2.2) {
-            const ov15Prob = Math.min(92, Math.round(75 + totalXg * 5));
-            const ov15Odd = +(100 / (ov15Prob * 0.74)).toFixed(2);
-            addCandidate('OVER_15', 'Toplam Gol 1.5 Üst', '1.5 ÜST', ov15Prob, Math.min(1.45, Math.max(1.18, ov15Odd)), 'gol');
+        // Tekil 1.5 Üst / İY 0.5 Üst çakışmalarını önlemek için yalnızca gerçek oranlı 1.5 ÜST sunulur (İY 0.5 ÜST zaten yukarıda üretilir)
+        if (odds.over15 && odds.over15 >= 1.20 && isHighScoringMatch && !candidates.some(c => c.marketCode === '1.5UST')) {
+            const ov15Prob = Math.min(93, Math.round(ou[1.5]?.over || (74 + totalXg * 4.2)));
+            addCandidate('1.5UST', '1.5 Gol Üst', '1.5 ÜST', ov15Prob, odds.over15, 'gol');
         }
 
         // Sırala: Güven puanı en yüksek olan başa
