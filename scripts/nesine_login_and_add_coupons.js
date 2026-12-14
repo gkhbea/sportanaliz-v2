@@ -84,32 +84,54 @@ app.whenReady().then(async () => {
     console.log(`  📋 Kaydedilecek Kupon Sayısı: ${couponsToProcess.length}`);
     console.log('===================================================================');
 
-    // 1. Nesine.com penceresi (Maksimum hız ve render için açık pencere)
+    // Maksimum 9 dakikalık genel güvenlik zaman aşımı (askıda kalmayı kalıcı engeller)
+    const globalKillTimer = setTimeout(() => {
+        console.error('⏱️ [WATCHDOG] Nesine yükleme/işlem 9 dakikalık sınırı aştı, çıkılıyor.');
+        try { app.exit(1); } catch (e) {}
+        process.exit(1);
+    }, 9 * 60 * 1000);
+
+    let win = null;
     const isBackground = process.argv.includes('--background') || process.argv.includes('--headless') || process.env.NESINE_BACKGROUND === '1';
-    console.log(`[1/4] Nesine penceresi açılıyor, üye bilgileri yazılıyor...`);
-    const win = new BrowserWindow({
-        width: 1550,
-        height: 980,
-        show: true,
-        title: 'Nesine.com — Kupon Kaydedici (SportAnaliz Pro)',
-        webPreferences: {
-            nodeIntegration: false,
-            contextIsolation: false,
-            backgroundThrottling: false
+
+    try {
+        console.log(`[1/4] Nesine penceresi açılıyor, üye bilgileri yazılıyor...`);
+        win = new BrowserWindow({
+            width: 1550,
+            height: 980,
+            show: true,
+            title: 'Nesine.com — Kupon Kaydedici (SportAnaliz Pro)',
+            webPreferences: {
+                nodeIntegration: false,
+                contextIsolation: false,
+                backgroundThrottling: false
+            }
+        });
+
+        win.maximize();
+        win.show();
+
+        win.webContents.on('console-message', (e, level, msg) => {
+            if (msg.includes('Maç') || msg.includes('Kupon') || msg.includes('Giriş') || msg.includes('Nesine') || msg.includes('Hedef')) {
+                console.log(`   [Tarayıcı] ${msg}`);
+            }
+        });
+
+        const loadWithTimeout = async (url, timeoutMs = 30000) => {
+            await Promise.race([
+                win.loadURL(url),
+                new Promise((_, reject) => setTimeout(() => reject(new Error('loadURL zaman aşımı')), timeoutMs))
+            ]);
+        };
+
+        try {
+            await loadWithTimeout('https://www.nesine.com/iddaa', 30000);
+        } catch (loadErr) {
+            console.warn('⚠️ İlk sayfa yüklemesi başarısız, 3sn sonra yeniden deneniyor:', loadErr.message);
+            await new Promise(r => setTimeout(r, 3000));
+            await loadWithTimeout('https://www.nesine.com/iddaa', 30000);
         }
-    });
-
-    win.maximize();
-    win.show();
-
-    win.webContents.on('console-message', (e, level, msg) => {
-        if (msg.includes('Maç') || msg.includes('Kupon') || msg.includes('Giriş') || msg.includes('Nesine')) {
-            console.log(`   [Tarayıcı] ${msg}`);
-        }
-    });
-
-    await win.loadURL('https://www.nesine.com/iddaa');
-    await new Promise(r => setTimeout(r, 4000));
+        await new Promise(r => setTimeout(r, 4000));
 
     // Popupları kapat ve Giriş Yap modalını açıp formu doldur ve otomatik GİRİŞ butonuna bas
     await win.webContents.executeJavaScript(`
@@ -406,6 +428,36 @@ app.whenReady().then(async () => {
                                     }
 
                                     if (!targetBtn) {
+                                        // Alt/Üst, Goller, Taraf sekmelerine geçerek ara
+                                        const tabKeywords = (mCode.startsWith('HT') && mCode.includes('_FT'))
+                                            ? ['Taraf', 'Genel']
+                                            : ['Alt/Üst', 'Goller', 'Genel'];
+                                        const tabButtons = Array.from(document.querySelectorAll('button, a, li, span')).filter(el => {
+                                            const t = (el.innerText || '').trim();
+                                            return tabKeywords.includes(t) && el.offsetHeight > 10 && !matchRow.contains(el);
+                                        });
+                                        for (const tabBtn of tabButtons) {
+                                            try { tabBtn.click(); } catch (e) {}
+                                            await new Promise(r => setTimeout(r, 500));
+                                            const tabBtns = Array.from(document.querySelectorAll('button[data-testid^="odd_"]')).filter(b => !matchRow.contains(b) && isNumericOddBtn(b));
+                                            for (const dtid of drawerTestIds) {
+                                                const f = tabBtns.find(b => b.getAttribute('data-testid') === dtid);
+                                                if (f) { targetBtn = f; break; }
+                                            }
+                                            if (!targetBtn) {
+                                                if (mCode === '1.5UST' || mCode === 'OVER_15') targetBtn = tabBtns.find(b => /1[,.]5.*Üst/i.test(b.getAttribute('data-testid') || ''));
+                                                else if (mCode === '3.5ALT') targetBtn = tabBtns.find(b => /3[,.]5.*Alt/i.test(b.getAttribute('data-testid') || ''));
+                                                else if (mCode === 'IY0.5UST' || mCode === 'HT_05_OVER') targetBtn = tabBtns.find(b => /(1\\.|İlk)\\s*Yarı.*0[,.]5.*Üst/i.test(b.getAttribute('data-testid') || ''));
+                                                else if (mCode.startsWith('HT') && mCode.includes('_FT')) {
+                                                    const pair = mCode.replace('HT', '').replace('_FT', '/');
+                                                    targetBtn = tabBtns.find(b => (b.getAttribute('data-testid') || '').includes(pair) && /(İlk Yarı|İY)/i.test(b.getAttribute('data-testid') || ''));
+                                                }
+                                            }
+                                            if (targetBtn) break;
+                                        }
+                                    }
+
+                                    if (!targetBtn) {
                                         if (mCode === '1.5UST' || mCode === 'OVER_15') targetBtn = drawerSearchList.find(b => /1[,.]5.*Üst/i.test(b.getAttribute('data-testid') || ''));
                                         else if (mCode === '3.5ALT') targetBtn = drawerSearchList.find(b => /3[,.]5.*Alt/i.test(b.getAttribute('data-testid') || ''));
                                         else if (mCode === 'IY0.5UST' || mCode === 'HT_05_OVER') targetBtn = drawerSearchList.find(b => /(1\\.|İlk)\\s*Yarı.*0[,.]5.*Üst/i.test(b.getAttribute('data-testid') || ''));
@@ -413,6 +465,24 @@ app.whenReady().then(async () => {
                                             const pair = mCode.replace('HT', '').replace('_FT', '/');
                                             targetBtn = drawerSearchList.find(b => (b.getAttribute('data-testid') || '').includes(pair) && /(İlk Yarı|İY)/i.test(b.getAttribute('data-testid') || ''));
                                         }
+                                    }
+
+                                    // Çekmeceyi kapat (bir sonraki maçla çakışmayı önle)
+                                    if (targetBtn) {
+                                        targetBtn.click();
+                                        added = true;
+                                        selectedPicks.push({
+                                            title: (pick.homeTeam || '') + ' - ' + (pick.awayTeam || ''),
+                                            code: matchCode,
+                                            odd: targetBtn.innerText.trim()
+                                        });
+                                        await new Promise(r => setTimeout(r, 900));
+                                        try { moreTrigger.click(); } catch (e) {}
+                                        await new Promise(r => setTimeout(r, 400));
+                                        autoAcceptAll();
+                                        targetBtn = null; // Aşağıdaki tekrar click bloğunu atla
+                                    } else {
+                                        try { moreTrigger.click(); } catch (e) {}
                                     }
                                 }
                             }
@@ -435,43 +505,14 @@ app.whenReady().then(async () => {
                         }
                     }
 
-                    // Yedek maç seçimi (Sadece eğer hiç maç eklenemediyse VE ASLA CANLI MAÇ OLMAMAK ŞARTIYLA)
+                    // Yedek kör maç seçimi kaldırıldı: geçerli bahis seçilemediyse boş/rastgele kupon kaydetme
                     if (selectedPicks.length === 0) {
-                        window.__globallyUsedCodes = window.__globallyUsedCodes || new Set();
-                        for (let scrollStep = 0; scrollStep < 15 && selectedPicks.length < 3; scrollStep++) {
-                            const preMatchRows = Array.from(document.querySelectorAll('[data-code]')).filter(r => {
-                                const isLive = r.getAttribute('data-test-is-live') === 'true' ||
-                                               r.getAttribute('data-test-is-went-live') === 'true' ||
-                                               /\\b\\d{1,2}'/.test(r.innerText);
-                                const hasTime = /\\b\\d{2}:\\d{2}\\b/.test(r.innerText);
-                                const code = r.getAttribute('data-code');
-                                return !isLive && hasTime && code && !window.__globallyUsedCodes.has(code) && r.offsetHeight > 20;
-                            });
-
-                            for (const row of preMatchRows) {
-                                if (selectedPicks.length >= 3) break;
-                                const code = row.getAttribute('data-code');
-                                const oddBtns = Array.from(row.querySelectorAll('button')).filter(b => /^\\d+\\.\\d{2}$/.test((b.innerText || '').trim()));
-                                if (oddBtns.length >= 3) {
-                                    window.__globallyUsedCodes.add(code);
-                                    row.scrollIntoView({ block: 'center' });
-                                    await new Promise(r => setTimeout(r, 500));
-                                    oddBtns[0].click(); // MS 1
-                                    selectedPicks.push({
-                                        title: (row.innerText || '').split('\\n')[1] || ('Maç ' + code),
-                                        code: code,
-                                        odd: oddBtns[0].innerText.trim()
-                                    });
-                                    await new Promise(r => setTimeout(r, 1200));
-                                    autoAcceptAll();
-                                }
-                            }
-
-                            if (selectedPicks.length < 3) {
-                                window.scrollBy(0, 700);
-                                await new Promise(r => setTimeout(r, 300));
-                            }
-                        }
+                        return {
+                            selectedCount: 0,
+                            selectedOdds: [],
+                            couponName: nesineCouponName,
+                            nameSaved: false
+                        };
                     }
 
                     // 3. Kupon Kaydet Modalını Aç (Floppy disk butonu veya CouponManager.OpenSaveCouponPopup)
@@ -615,17 +656,25 @@ app.whenReady().then(async () => {
     console.log('===================================================================');
 
     // Final Banner
-    await win.webContents.executeJavaScript(`
-        (() => {
-            const b = document.getElementById('sportanaliz-guide-banner');
-            if (b) {
-                b.innerHTML = '🎉 <b>KUPONLARINIZIN TAMAMI HESABINIZA KAYDEDİLDİ!</b><br>Nesine -> Hesabım -> Kuponlarım bölümünden görebilirsiniz.';
-            }
-        })()
-    `);
+    try {
+        await win.webContents.executeJavaScript(`
+            (() => {
+                const b = document.getElementById('sportanaliz-guide-banner');
+                if (b) {
+                    b.innerHTML = '🎉 <b>KUPONLARINIZIN TAMAMI HESABINIZA KAYDEDİLDİ!</b><br>Nesine -> Hesabım -> Kuponlarım bölümünden görebilirsiniz.';
+                }
+            })()
+        `);
+    } catch (e) {}
 
-    await new Promise(r => setTimeout(r, 2000));
-    try { win.close(); } catch(e){}
-    try { app.quit(); } catch(e){}
-    process.exit(0);
+    await new Promise(r => setTimeout(r, 1500));
+    } catch (fatalErr) {
+        console.error('❌ [KRİTİK HATA] Nesine kaydedici durduruldu:', fatalErr.message);
+        process.exitCode = 1;
+    } finally {
+        clearTimeout(globalKillTimer);
+        try { if (win && !win.isDestroyed()) win.close(); } catch(e){}
+        try { app.quit(); } catch(e){}
+        setTimeout(() => process.exit(process.exitCode || 0), 500);
+    }
 });

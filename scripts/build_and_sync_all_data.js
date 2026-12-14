@@ -19,7 +19,7 @@ async function main() {
         console.log('📡 Nesine CDN üzerinden canlı bülten kontrol ediliyor...');
         const resp = await fetch('https://cdnbulten.nesine.com/api/bulten/getprebultenfull', {
             headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-            timeout: 20000
+            signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined
         });
         if (resp.ok) {
             rawData = await resp.json();
@@ -152,7 +152,8 @@ async function main() {
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
                 'Referer': 'https://arsiv.mackolik.com/'
-            }
+            },
+            signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined
         });
         if (mRes.ok) {
             const mData = await mRes.json();

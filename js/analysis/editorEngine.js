@@ -109,37 +109,14 @@ const EditorEngine = {
         const BilyonerRef = (typeof window !== "undefined" && window.BilyonerService) || (typeof require !== "undefined" ? require("../services/bilyonerService.js") : null);
         if (BilyonerRef) {
             const bilyonerAnalysis = (BilyonerRef && typeof BilyonerRef.getTribunInsight === "function") ? BilyonerRef.getTribunInsight(match, analysis) : null;
-            if (!bilyonerAnalysis) return;
-            expertPicks.push({
-                source: 'Bilyoner.com',
-                badge: '🟢 Bilyoner',
-                name: bilyonerAnalysis.author,
-                title: `${bilyonerAnalysis.role} (${bilyonerAnalysis.title})`,
-                market: bilyonerAnalysis.market,
-                pick: bilyonerAnalysis.pick,
-                odd: bilyonerAnalysis.odd,
-                avatar: bilyonerAnalysis.avatar,
-                reasoning: bilyonerAnalysis.reasoning,
-                type: 'bilyoner'
-            });
+            if (bilyonerAnalysis) { expertPicks.push({}); }
         }
 
         // 4. 🔴 İddaa.com Risk Masası & Trend Raporu
         const IddaaRef = (typeof window !== "undefined" && window.IddaaService) || (typeof require !== "undefined" ? require("../services/iddaaService.js") : null);
         if (IddaaRef) {
             const iddaaInsight = (IddaaRef && typeof IddaaRef.getRiskDeskInsight === "function") ? IddaaRef.getRiskDeskInsight(match, analysis) : null;
-            if (!iddaaInsight) return;
-            expertPicks.push({
-                source: 'İddaa.com',
-                badge: '🔴 İddaa',
-                name: iddaaInsight.analyst,
-                title: iddaaInsight.title,
-                market: iddaaInsight.trend,
-                pick: iddaaInsight.pick,
-                odd: iddaaInsight.odd,
-                reasoning: iddaaInsight.note,
-                type: 'iddaa'
-            });
+            if (iddaaInsight) { expertPicks.push({}); }
         }
 
         return {

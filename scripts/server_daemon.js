@@ -69,14 +69,73 @@ function saveState(state) {
 }
 
 let isRunningTask = false;
+let currentTaskStartedAt = 0;
+let activeChildProc = null;
+const SYNC_TIMEOUT_MS = 180 * 1000;      // 3 dakika sync tavanı
+const ELECTRON_TIMEOUT_MS = 600 * 1000;  // 10 dakika Electron tavanı
+const WATCHDOG_MAX_MS = 14 * 60 * 1000;  // 14 dakika genel kilit açma tavanı
+
+function forceKillProc(proc, label = 'process') {
+    if (!proc || proc.killed) return;
+    try {
+        if (process.platform === 'win32' && proc.pid) {
+            execSync(`taskkill /PID ${proc.pid} /T /F`, { stdio: 'ignore' });
+        } else {
+            proc.kill('SIGKILL');
+        }
+        log(`🛑 Zaman aşımı nedeniyle takılan ${label} (PID: ${proc.pid}) sonlandırıldı.`);
+    } catch (e) {
+        try { proc.kill('SIGKILL'); } catch (_) {}
+    }
+}
+
+function runSpawnWithTimeout(cmd, args, options, timeoutMs, label) {
+    return new Promise((resolve) => {
+        let settled = false;
+        let proc = null;
+        const finish = (ok) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            if (activeChildProc === proc) activeChildProc = null;
+            resolve(ok);
+        };
+        const timer = setTimeout(() => {
+            log(`⏱️ [${label}] ${Math.round(timeoutMs / 1000)}s zaman aşımı! Zorla kapatılıyor...`);
+            forceKillProc(proc, label);
+            finish(false);
+        }, timeoutMs);
+
+        try {
+            proc = spawn(cmd, args, options);
+            activeChildProc = proc;
+            proc.on('close', (code) => finish(code === 0));
+            proc.on('error', (err) => {
+                log(`❌ [${label} başlatma hatası]: ${err.message}`);
+                finish(false);
+            });
+        } catch (err) {
+            log(`❌ [${label} istisna]: ${err.message}`);
+            finish(false);
+        }
+    });
+}
 
 async function executeDailyPipeline(reason = 'Her Gece 00:15 Otonom Zamanlayıcı') {
     if (isRunningTask) {
-        log('⚠️ Görev zaten şu anda çalışıyor, mükerrer çağrı engellendi.');
-        return { success: false, message: 'Görev zaten yürütülüyor.' };
+        const elapsed = Date.now() - currentTaskStartedAt;
+        if (elapsed > WATCHDOG_MAX_MS) {
+            log(`🚨 Watchdog: Görev ${Math.round(elapsed / 1000)}s süredir takılı kaldı, kilit sıfırlanıyor...`);
+            forceKillProc(activeChildProc, 'stalled-task');
+            activeChildProc = null;
+            isRunningTask = false;
+        } else {
+            return { success: false, message: 'Görev zaten yürütülüyor.' };
+        }
     }
 
     isRunningTask = true;
+    currentTaskStartedAt = Date.now();
     const startTime = Date.now();
     const now = new Date();
     const dStr = String(now.getDate()).padStart(2, '0');
@@ -97,17 +156,7 @@ async function executeDailyPipeline(reason = 'Her Gece 00:15 Otonom Zamanlayıc�
         // 1. Güncel verileri ve reytingli seans kuponlarını hazırla
         log('[1/2] Canlı bülten, SofaScore/WhoScored maç reytingleri ve uzman site yorumları işleniyor...');
         const syncScript = path.join(__dirname, 'build_and_sync_all_data.js');
-        await new Promise((resolve) => {
-            const p = spawn('node', [syncScript], { cwd: ROOT_DIR, stdio: 'inherit' });
-            p.on('close', (code) => {
-                syncSuccess = (code === 0);
-                resolve();
-            });
-            p.on('error', (err) => {
-                log(`Sync hatası: ${err.message}`);
-                resolve();
-            });
-        });
+        syncSuccess = await runSpawnWithTimeout('node', [syncScript], { cwd: ROOT_DIR, stdio: 'inherit' }, SYNC_TIMEOUT_MS, 'Sync');
 
         // 2. Nesine hesabına kuponları otonom kaydet
         log('[2/2] Nesine.com hesabına kuponlar arka planda otonom kaydediliyor...');
@@ -117,23 +166,11 @@ async function executeDailyPipeline(reason = 'Her Gece 00:15 Otonom Zamanlayıc�
         const env = { ...process.env, NESINE_BACKGROUND: '1' };
         delete env.ELECTRON_RUN_AS_NODE;
 
-        await new Promise((resolve) => {
-            let proc = null;
-            if (fs.existsSync(electronExe)) {
-                proc = spawn(electronExe, [nesineScript, '--background'], { cwd: ROOT_DIR, env, stdio: 'inherit' });
-            } else {
-                proc = spawn('npx', ['electron', nesineScript, '--background'], { cwd: ROOT_DIR, env, stdio: 'inherit', shell: true });
-            }
-
-            proc.on('close', (code) => {
-                addSuccess = (code === 0);
-                resolve();
-            });
-            proc.on('error', (err) => {
-                log(`Electron başlatma hatası: ${err.message}`);
-                resolve();
-            });
-        });
+        if (fs.existsSync(electronExe)) {
+            addSuccess = await runSpawnWithTimeout(electronExe, [nesineScript, '--background'], { cwd: ROOT_DIR, env, stdio: 'inherit' }, ELECTRON_TIMEOUT_MS, 'Electron-Nesine');
+        } else {
+            addSuccess = await runSpawnWithTimeout('npx', ['electron', nesineScript, '--background'], { cwd: ROOT_DIR, env, stdio: 'inherit', shell: true }, ELECTRON_TIMEOUT_MS, 'Electron-Nesine');
+        }
 
         const elapsedSec = ((Date.now() - startTime) / 1000).toFixed(1);
         const state = getState();
@@ -174,6 +211,17 @@ function checkScheduleTick() {
     const minute = now.getMinutes();
 
     const state = getState();
+
+    if (isRunningTask) {
+        if ((Date.now() - currentTaskStartedAt) > WATCHDOG_MAX_MS) {
+            log('🚨 Watchdog: Takılı kalan boru hattı tespit edildi, sıfırlanıyor...');
+            forceKillProc(activeChildProc, 'watchdog-reset');
+            activeChildProc = null;
+            isRunningTask = false;
+        } else {
+            return; // Log kirliliği olmadan mevcut görevin bitmesini bekle
+        }
+    }
 
     // Günün 00:15 vakti geldiyse ve bugün henüz çalıştırılmadıysa:
     if (state.lastRunDate !== today) {
