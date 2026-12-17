@@ -16,12 +16,54 @@
  *    --install-task : Windows Görev Zamanlayıcısına (Task Scheduler) her gece 00:15 için kayıt ekler.
  */
 
+const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { spawn, execSync } = require('child_process');
 
 const DATA_CACHE_DIR = path.join(__dirname, '..', 'data_cache');
 const SCHEDULER_STATE_FILE = path.join(DATA_CACHE_DIR, 'nesine_scheduler_state.json');
+const DAEMON_STATE_FILE = path.join(DATA_CACHE_DIR, 'server_daemon_state.json');
+const LOCK_FILE = path.join(DATA_CACHE_DIR, 'pipeline.lock');
+const DAEMON_PORT = process.env.DAEMON_PORT || 3333;
+
+function isDaemonActive() {
+    return new Promise((resolve) => {
+        const req = http.get(`http://127.0.0.1:${DAEMON_PORT}/api/status`, { timeout: 1500 }, (res) => {
+            res.resume();
+            resolve(res.statusCode === 200);
+        });
+        req.on('error', () => resolve(false));
+        req.on('timeout', () => { req.destroy(); resolve(false); });
+    });
+}
+
+function isPipelineLocked() {
+    try {
+        if (!fs.existsSync(LOCK_FILE)) return false;
+        const raw = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
+        const ageMs = Date.now() - (raw.startedAt || 0);
+        if (ageMs >= 14 * 60 * 1000) return false;
+        try {
+            process.kill(raw.pid, 0);
+            return true;
+        } catch (e) {
+            return e.code === 'EPERM';
+        }
+    } catch (e) {
+        return false;
+    }
+}
+
+function hasDaemonRunToday(today) {
+    try {
+        if (!fs.existsSync(DAEMON_STATE_FILE)) return false;
+        const ds = JSON.parse(fs.readFileSync(DAEMON_STATE_FILE, 'utf8'));
+        return ds.lastRunDate === today;
+    } catch (e) {
+        return false;
+    }
+}
 
 const TARGET_HOUR = 0;
 const TARGET_MINUTE = 15;
@@ -53,6 +95,24 @@ let isExecuting = false;
 async function runDailyCouponAutomation(reason = 'Her Gece 00:15 Otomatik Zamanlayıcı') {
     if (isExecuting) {
         console.log('⚠️ [ZAMANLAYICI] Kupon kaydetme görevi zaten şu anda çalışıyor.');
+        return;
+    }
+    if (isPipelineLocked()) {
+        console.log('⚠️ [ZAMANLAYICI] pipeline.lock aktif, çakışmayı önlemek için atlandı.');
+        return;
+    }
+    if (await isDaemonActive()) {
+        console.log(`ℹ️ [ZAMANLAYICI] Ana server_daemon (port ${DAEMON_PORT}) aktif; işlem ona devrediliyor.`);
+        try {
+            await new Promise((resolve) => {
+                const req = http.get(`http://127.0.0.1:${DAEMON_PORT}/api/run-now`, { timeout: 3000 }, (res) => {
+                    res.resume();
+                    resolve();
+                });
+                req.on('error', resolve);
+                req.on('timeout', () => { req.destroy(); resolve(); });
+            });
+        } catch (e) {}
         return;
     }
 
@@ -139,7 +199,7 @@ async function runDailyCouponAutomation(reason = 'Her Gece 00:15 Otomatik Zamanl
 /**
  * Zamanlayıcı Kontrol Fonksiyonu (Her 30 saniyede bir kontrol eder)
  */
-function checkSchedule() {
+async function checkSchedule() {
     const now = new Date();
     const dStr = String(now.getDate()).padStart(2, '0');
     const mStr = String(now.getMonth() + 1).padStart(2, '0');
@@ -148,6 +208,14 @@ function checkSchedule() {
 
     const hour = now.getHours();
     const minute = now.getMinutes();
+
+    if (isExecuting || isPipelineLocked() || hasDaemonRunToday(today)) {
+        return;
+    }
+
+    if (await isDaemonActive()) {
+        return;
+    }
 
     const state = getSchedulerState();
 

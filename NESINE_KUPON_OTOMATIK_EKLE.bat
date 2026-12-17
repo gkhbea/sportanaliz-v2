@@ -15,6 +15,16 @@ echo   Uye: 14410079556
 echo ===================================================================
 echo.
 
+:: Oncelik 1: 7/24 server_daemon (port 3333) aktifse mukerrer Electron acma, ona delege et
+powershell -NoProfile -Command "try { $s = Invoke-WebRequest -Uri 'http://127.0.0.1:3333/api/status' -UseBasicParsing -TimeoutSec 2; if ($s.StatusCode -eq 200) { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:3333/api/run-now' -UseBasicParsing -TimeoutSec 5; Write-Host ('[DAEMON AKTIF] ' + $r.Content); exit 0 } else { exit 1 } } catch { exit 1 }"
+if %errorlevel%==0 (
+    echo [BILGI] Islem arka plan sunucusu uzerinden guvenle yonetiliyor. Cikis yapiliyor.
+    timeout /t 3 >nul 2>&1
+    exit /b 0
+)
+
+echo [BILGI] Arka plan sunucusu kapali, dogrudan yedek calistirma baslatiliyor...
+
 :: 1. Canli bulteni cek ve reytingli seans kuponlarini hazirla
 echo [1/2] Gunun canli bulteni ve reytingli seans kuponlari hazirlaniyor...
 call node scripts\build_and_sync_all_data.js

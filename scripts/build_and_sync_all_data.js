@@ -118,7 +118,7 @@ async function main() {
             badge: c.badge || '💎 Garantör',
             totalOdd: parseFloat(c.totalOdd) || 2.50,
             picks,
-            savedInAccount: true,
+            savedInAccount: false,
             screenshot: path.join(CACHE_DIR, 'screenshots', `nesine_kupon_${couponNumber}.png`),
             timestamp: new Date().toISOString(),
             timeSlot: c.timeSlot || 'evening',

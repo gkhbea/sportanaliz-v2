@@ -27,6 +27,7 @@ const ROOT_DIR = path.join(__dirname, '..');
 const DATA_CACHE_DIR = path.join(ROOT_DIR, 'data_cache');
 const STATE_FILE = path.join(DATA_CACHE_DIR, 'server_daemon_state.json');
 const LOG_FILE = path.join(DATA_CACHE_DIR, 'server_daemon.log');
+const LOCK_FILE = path.join(DATA_CACHE_DIR, 'pipeline.lock');
 
 const TARGET_HOUR = 0;
 const TARGET_MINUTE = 15;
@@ -89,6 +90,45 @@ function forceKillProc(proc, label = 'process') {
     }
 }
 
+function isPidAlive(pid) {
+    if (!pid || typeof pid !== 'number') return false;
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (e) {
+        return e.code === 'EPERM';
+    }
+}
+
+function acquirePipelineLock(reason) {
+    try {
+        if (fs.existsSync(LOCK_FILE)) {
+            const raw = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
+            const ageMs = Date.now() - (raw.startedAt || 0);
+            if (ageMs < WATCHDOG_MAX_MS && isPidAlive(raw.pid)) {
+                return { acquired: false, owner: raw };
+            }
+            log(`🧹 Eski/ölü pipeline.lock temizleniyor (PID: ${raw.pid}, yaş: ${Math.round(ageMs / 1000)}s)`);
+            fs.unlinkSync(LOCK_FILE);
+        }
+        fs.writeFileSync(LOCK_FILE, JSON.stringify({ pid: process.pid, startedAt: Date.now(), reason }, null, 2), 'utf8');
+        return { acquired: true };
+    } catch (e) {
+        return { acquired: true };
+    }
+}
+
+function releasePipelineLock() {
+    try {
+        if (fs.existsSync(LOCK_FILE)) {
+            const raw = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
+            if (raw.pid === process.pid) {
+                fs.unlinkSync(LOCK_FILE);
+            }
+        }
+    } catch (e) {}
+}
+
 function runSpawnWithTimeout(cmd, args, options, timeoutMs, label) {
     return new Promise((resolve) => {
         let settled = false;
@@ -106,9 +146,30 @@ function runSpawnWithTimeout(cmd, args, options, timeoutMs, label) {
             finish(false);
         }, timeoutMs);
 
+        const pipeLines = (stream, tag) => {
+            if (!stream) return;
+            let buf = '';
+            stream.on('data', (chunk) => {
+                buf += chunk.toString('utf8');
+                const lines = buf.split(/\r?\n/);
+                buf = lines.pop() || '';
+                lines.forEach(line => {
+                    const clean = line.trimEnd();
+                    if (clean) log(`[${tag}] ${clean}`);
+                });
+            });
+            stream.on('end', () => {
+                const clean = buf.trimEnd();
+                if (clean) log(`[${tag}] ${clean}`);
+            });
+        };
+
         try {
-            proc = spawn(cmd, args, options);
+            const spawnOpts = { ...options, stdio: ['ignore', 'pipe', 'pipe'] };
+            proc = spawn(cmd, args, spawnOpts);
             activeChildProc = proc;
+            pipeLines(proc.stdout, label);
+            pipeLines(proc.stderr, `${label}:ERR`);
             proc.on('close', (code) => finish(code === 0));
             proc.on('error', (err) => {
                 log(`❌ [${label} başlatma hatası]: ${err.message}`);
@@ -129,9 +190,16 @@ async function executeDailyPipeline(reason = 'Her Gece 00:15 Otonom Zamanlayıc�
             forceKillProc(activeChildProc, 'stalled-task');
             activeChildProc = null;
             isRunningTask = false;
+            releasePipelineLock();
         } else {
             return { success: false, message: 'Görev zaten yürütülüyor.' };
         }
+    }
+
+    const lockRes = acquirePipelineLock(reason);
+    if (!lockRes.acquired) {
+        log(`⚠️ Başka bir süreç (PID: ${lockRes.owner?.pid}) şu anda boru hattını çalıştırıyor, çakışma engellendi.`);
+        return { success: false, message: 'Başka bir süreç zaten boru hattını çalıştırıyor.' };
     }
 
     isRunningTask = true;
@@ -156,7 +224,7 @@ async function executeDailyPipeline(reason = 'Her Gece 00:15 Otonom Zamanlayıc�
         // 1. Güncel verileri ve reytingli seans kuponlarını hazırla
         log('[1/2] Canlı bülten, SofaScore/WhoScored maç reytingleri ve uzman site yorumları işleniyor...');
         const syncScript = path.join(__dirname, 'build_and_sync_all_data.js');
-        syncSuccess = await runSpawnWithTimeout('node', [syncScript], { cwd: ROOT_DIR, stdio: 'inherit' }, SYNC_TIMEOUT_MS, 'Sync');
+        syncSuccess = await runSpawnWithTimeout('node', [syncScript], { cwd: ROOT_DIR }, SYNC_TIMEOUT_MS, 'Sync');
 
         // 2. Nesine hesabına kuponları otonom kaydet
         log('[2/2] Nesine.com hesabına kuponlar arka planda otonom kaydediliyor...');
@@ -167,35 +235,54 @@ async function executeDailyPipeline(reason = 'Her Gece 00:15 Otonom Zamanlayıc�
         delete env.ELECTRON_RUN_AS_NODE;
 
         if (fs.existsSync(electronExe)) {
-            addSuccess = await runSpawnWithTimeout(electronExe, [nesineScript, '--background'], { cwd: ROOT_DIR, env, stdio: 'inherit' }, ELECTRON_TIMEOUT_MS, 'Electron-Nesine');
+            addSuccess = await runSpawnWithTimeout(electronExe, [nesineScript, '--background'], { cwd: ROOT_DIR, env }, ELECTRON_TIMEOUT_MS, 'Nesine');
         } else {
-            addSuccess = await runSpawnWithTimeout('npx', ['electron', nesineScript, '--background'], { cwd: ROOT_DIR, env, stdio: 'inherit', shell: true }, ELECTRON_TIMEOUT_MS, 'Electron-Nesine');
+            addSuccess = await runSpawnWithTimeout('npx', ['electron', nesineScript, '--background'], { cwd: ROOT_DIR, env, shell: true }, ELECTRON_TIMEOUT_MS, 'Nesine');
         }
 
+        let savedCount = 0;
+        let totalCoupons = 0;
+        try {
+            const cPath = path.join(DATA_CACHE_DIR, 'nesine_coupons_today.json');
+            if (fs.existsSync(cPath)) {
+                const cData = JSON.parse(fs.readFileSync(cPath, 'utf8'));
+                totalCoupons = Array.isArray(cData.coupons) ? cData.coupons.length : (cData.totalCoupons || 0);
+                savedCount = typeof cData.savedCount === 'number'
+                    ? cData.savedCount
+                    : (Array.isArray(cData.coupons) ? cData.coupons.filter(c => c.savedInAccount === true).length : 0);
+            }
+        } catch (e) {}
+
+        const overallSuccess = Boolean(syncSuccess && addSuccess && savedCount > 0);
         const elapsedSec = ((Date.now() - startTime) / 1000).toFixed(1);
         const state = getState();
         state.lastRunDate = today;
         state.lastRunTime = new Date().toLocaleTimeString('tr-TR');
-        state.lastRunStatus = addSuccess ? 'BAŞARILI' : 'TAMAMLANDI (Kısmi)';
+        state.lastRunStatus = overallSuccess
+            ? `BAŞARILI (${savedCount}/${totalCoupons} kupon)`
+            : 'BAŞARISIZ (Giriş/Kupon Hatası)';
         state.history = state.history || [];
         state.history.unshift({
             date: today,
             time: state.lastRunTime,
             reason,
             duration: `${elapsedSec}s`,
-            success: addSuccess
+            success: overallSuccess,
+            savedCount,
+            totalCoupons
         });
         if (state.history.length > 30) state.history.pop();
         saveState(state);
 
         log(`🎉 [BORU HATTI TAMAMLANDI] Süre: ${elapsedSec}s | Durum: ${state.lastRunStatus}`);
-        return { success: true, elapsed: elapsedSec };
+        return { success: overallSuccess, elapsed: elapsedSec, savedCount, totalCoupons };
 
     } catch (err) {
         log(`❌ [HATA]: ${err.message}`);
         return { success: false, error: err.message };
     } finally {
         isRunningTask = false;
+        releasePipelineLock();
     }
 }
 
@@ -363,12 +450,23 @@ const server = http.createServer((req, res) => {
                 </div>
                 <div class="card">
                     <div class="card-title">📊 Son İşlem Durumu</div>
-                    <div class="card-value" style="color: #10B981; font-size: 16px;">${state.lastRunStatus}</div>
+                    <div class="card-value" style="color: ${String(state.lastRunStatus || '').includes('BAŞARILI') ? '#10B981' : '#EF4444'}; font-size: 16px;">${state.lastRunStatus}</div>
                 </div>
             </div>
 
             <h3 style="color: #F8FAFC; margin-bottom: 14px;">📋 Günün Hazır Kuponları (${coupons.length} Adet)</h3>
             ${couponCardsHtml || '<div style="color:#94A3B8;">Henüz kupon verisi yüklenmedi.</div>'}
+
+            <h3 style="color: #F8FAFC; margin: 24px 0 10px 0;">📜 Son Sunucu Kayıtları</h3>
+            <pre style="background:#0F172A;border:1px solid #1E293B;border-radius:10px;padding:14px;color:#CBD5E1;font-size:12px;overflow-x:auto;white-space:pre-wrap;line-height:1.45;">${(() => {
+                try {
+                    if (!fs.existsSync(LOG_FILE)) return 'Log dosyası henüz oluşmadı.';
+                    const lines = fs.readFileSync(LOG_FILE, 'utf8').trim().split(/\r?\n/);
+                    return lines.slice(-15).join('\n').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                } catch (e) {
+                    return 'Log okunamadı.';
+                }
+            })()}</pre>
         </div>
 
         <script>
@@ -400,6 +498,15 @@ const server = http.createServer((req, res) => {
 });
 
 // Sunucuyu başlat
+server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+        log(`ℹ️ Port ${PORT} zaten kullanımda (http://localhost:${PORT}). Mevcut sunucu örneği aktif, bu süreç kapatılıyor.`);
+        process.exit(0);
+    } else {
+        log(`❌ Sunucu hatası: ${err.message}`);
+    }
+});
+
 server.listen(PORT, '0.0.0.0', () => {
     log(`===================================================================`);
     log(`🟢 SPORTANALIZ PRO SERVER BAŞLATILDI`);

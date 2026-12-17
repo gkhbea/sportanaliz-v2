@@ -141,11 +141,20 @@ app.whenReady().then(async () => {
             window.confirm = () => true;
             window.prompt = () => true;
 
-            const isAlreadyLoggedIn = () => !!(
-                document.querySelector('.member-menu, .user-profile, .user-info, .account-info, .header-user, #memberSummary') ||
-                document.body.innerText.includes('Hesabım') ||
-                document.body.innerText.includes('Çıkış')
-            );
+            const isAlreadyLoggedIn = () => {
+                const headerEl = document.querySelector('header') || document.body;
+                const headerText = headerEl.innerText || '';
+                const hasLoginBtn = Array.from(document.querySelectorAll('header a, header button, a, button')).some(el => {
+                    const t = (el.innerText || '').toLowerCase().trim();
+                    return (t === 'giriş yap' || t === 'giris yap') && el.offsetParent !== null;
+                });
+                return !!(
+                    document.querySelector('.member-menu, .user-profile, .user-info, .account-info, .header-user, #memberSummary') ||
+                    (!hasLoginBtn && (headerText.includes('Para Yatır') || headerText.includes('Kuponlarım'))) ||
+                    headerText.includes('Hesabım') ||
+                    headerText.includes('Çıkış')
+                );
+            };
             if (isAlreadyLoggedIn()) {
                 console.log('Kullanıcı zaten giriş yapmış durumda.');
                 return;
@@ -162,16 +171,16 @@ app.whenReady().then(async () => {
             closeModals();
 
             // Giriş Yap butonuna tıkla
-            const loginBtn = Array.from(document.querySelectorAll('a, button, span')).find(el => {
+            const loginBtn = Array.from(document.querySelectorAll('header button, header a, a, button, span')).find(el => {
                 const t = (el.innerText || '').toLowerCase().trim();
-                return t === 'giriş yap' || t === 'giris yap';
+                return el.offsetParent !== null && (t === 'giriş yap' || t === 'giris yap');
             });
             if (loginBtn) {
                 loginBtn.click();
-                await new Promise(r => setTimeout(r, 1200));
+                await new Promise(r => setTimeout(r, 1500));
             }
 
-            // Inputları Native Değer ile Doldur
+            // Inputları Native Değer ile Doldur (Bülten arama kutusunu asla seçme)
             const setNativeValue = (element, value) => {
                 const valueSetter = Object.getOwnPropertyDescriptor(element.__proto__, 'value') ||
                                     Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
@@ -184,19 +193,30 @@ app.whenReady().then(async () => {
                 element.dispatchEvent(new Event('change', { bubbles: true }));
             };
 
-            const textInps = Array.from(document.querySelectorAll('input[type="text"]')).filter(i => i.offsetParent !== null);
             const passInps = Array.from(document.querySelectorAll('input[type="password"]')).filter(i => i.offsetParent !== null);
+            const loginContainer = passInps.length > 0 ? (passInps[0].closest('form, [role="dialog"], .modal') || passInps[0].parentElement?.parentElement?.parentElement || document) : document;
+            let textInps = Array.from(loginContainer.querySelectorAll('input[type="text"], input:not([type])')).filter(i => {
+                return i.offsetParent !== null && i.type !== 'search' && i.type !== 'password' && i.type !== 'checkbox' && !(i.placeholder || '').toLowerCase().includes('ara');
+            });
+            if (textInps.length === 0) {
+                textInps = Array.from(document.querySelectorAll('input[type="text"]')).filter(i => {
+                    return i.offsetParent !== null && !(i.placeholder || '').toLowerCase().includes('lig ya da maç');
+                });
+            }
 
             if (textInps.length > 0) setNativeValue(textInps[0], '${USERNAME}');
             if (passInps.length > 0) setNativeValue(passInps[0], '${PASSWORD}');
 
             await new Promise(r => setTimeout(r, 500));
 
-            // Otomatik GİRİŞ Butonuna Bas
-            const targetBtn = Array.from(document.querySelectorAll('button, a, input[type="submit"]')).find(b => {
+            // Otomatik GİRİŞ Butonuna Bas (Login modalındaki buton öncelikli)
+            const btnScope = loginContainer !== document ? loginContainer : document;
+            const findSubmitBtn = (scope) => Array.from(scope.querySelectorAll('button, a, input[type="submit"]')).find(b => {
+                if (b.offsetParent === null) return false;
                 const t = (b.innerText || b.value || '').trim();
                 return t === 'GİRİŞ' || t === 'GİRİŞ ▶' || t.startsWith('GİRİŞ');
             });
+            const targetBtn = findSubmitBtn(btnScope) || findSubmitBtn(document);
 
             if (targetBtn) {
                 targetBtn.focus();
@@ -219,23 +239,49 @@ app.whenReady().then(async () => {
 
     // Kullanıcının giriş yapmasını bekle (otomatik giriş 3-5 saniyede tamamlanır)
     let loggedIn = false;
-    for (let sec = 0; sec < 180; sec++) {
+    let challengeDetected = null;
+    const maxLoginWaitSec = isBackground ? 30 : 180;
+    for (let sec = 0; sec < maxLoginWaitSec; sec++) {
         await new Promise(r => setTimeout(r, 1000));
         try {
-            loggedIn = await win.webContents.executeJavaScript(`
+            const loginProbe = await win.webContents.executeJavaScript(`
                 (() => {
+                    const headerEl = document.querySelector('header') || document.body;
+                    const headerText = headerEl.innerText || '';
+                    const hasLoginBtn = Array.from(document.querySelectorAll('header a, header button, a, button')).some(el => {
+                        const t = (el.innerText || '').toLowerCase().trim();
+                        return (t === 'giriş yap' || t === 'giris yap') && el.offsetParent !== null;
+                    });
                     const hasUser = !!(
-                        document.querySelector('.member-menu, .user-profile, .user-info, .account-info, .header-user, #memberSummary, [class*="member"], [class*="profile"]') ||
-                        document.body.innerText.includes('Hesabım') ||
-                        document.body.innerText.includes('Çıkış') ||
-                        document.body.innerText.includes('${USERNAME}')
+                        document.querySelector('.member-menu, .user-profile, .user-info, .account-info, .header-user, #memberSummary') ||
+                        (!hasLoginBtn && (headerText.includes('Para Yatır') || headerText.includes('Kuponlarım'))) ||
+                        headerText.includes('Hesabım') ||
+                        headerText.includes('Çıkış') ||
+                        headerText.includes('${USERNAME}')
                     );
-                    return hasUser;
+                    const captchaEl = document.querySelector('iframe[src*="captcha"], iframe[src*="turnstile"], iframe[src*="recaptcha"], .g-recaptcha, .cf-turnstile, [id*="captcha" i], [class*="captcha" i]');
+                    const hasCaptcha = !!(captchaEl && getComputedStyle(captchaEl).display !== 'none' && getComputedStyle(captchaEl).visibility !== 'hidden');
+                    const bodyTxt = document.body.innerText || '';
+                    const hasSms = /tek kullanımlık|sms.*doğrula|doğrulama kodu|güvenlik kodu/i.test(bodyTxt);
+                    return { hasUser, hasCaptcha, hasSms };
                 })()
             `);
-            if (loggedIn) break;
-            if (isBackground && sec === 10) {
-                console.log('⚠️ Otomatik giriş bekleniyor, gerekirse müdahale için pencere kullanıcıya gösteriliyor...');
+            if (loginProbe.hasUser) {
+                loggedIn = true;
+                break;
+            }
+            if ((loginProbe.hasCaptcha || loginProbe.hasSms) && !challengeDetected) {
+                challengeDetected = loginProbe.hasCaptcha ? 'CAPTCHA' : 'SMS/2FA';
+                console.warn(`⚠️ CAPTCHA / manuel doğrulama gerekli (${challengeDetected}).`);
+                if (!isBackground) {
+                    win.show();
+                    win.focus();
+                } else if (sec >= 12) {
+                    break;
+                }
+            }
+            if (!isBackground && sec === 10) {
+                console.log('⚠️ Otomatik giriş bekleniyor, müdahale için pencere öne getiriliyor...');
                 win.show();
                 win.focus();
             }
@@ -243,9 +289,23 @@ app.whenReady().then(async () => {
     }
 
     if (!loggedIn) {
-        console.log('[UYARI] Giriş süresi doldu veya kullanıcı girişi tamamlanmadı.');
-        win.close();
-        app.quit();
+        try {
+            const failDiag = await win.webContents.executeJavaScript(`(() => {
+                const errEls = Array.from(document.querySelectorAll('[role="dialog"], .modal, [class*="error" i], [class*="alert" i]'))
+                    .filter(el => el.offsetParent !== null)
+                    .map(el => (el.innerText || '').trim())
+                    .filter(Boolean)
+                    .slice(0, 5);
+                return { url: location.href, title: document.title, errors: errEls };
+            })()`);
+            console.error('❌ [GİRİŞ BAŞARISIZ]', JSON.stringify(failDiag));
+            const failImg = await win.capturePage();
+            fs.writeFileSync(path.join(ARTIFACT_DIR, 'nesine_login_failed.png'), failImg.toPNG());
+            console.error('📸 Hata ekran görüntüsü kaydedildi: data_cache/screenshots/nesine_login_failed.png');
+        } catch (diagErr) {
+            console.error('❌ [GİRİŞ BAŞARISIZ] Teşhis alınamadı:', diagErr.message);
+        }
+        process.exitCode = 1;
         return;
     }
 
@@ -650,9 +710,39 @@ app.whenReady().then(async () => {
         await new Promise(r => setTimeout(r, 1200));
     }
 
+    const savedCount = processedResults.filter(r => r.savedInAccount).length;
+    const couponFile = path.join(DATA_CACHE_DIR, 'nesine_coupons_today.json');
+    if (fs.existsSync(couponFile)) {
+        try {
+            const rawCoupons = JSON.parse(fs.readFileSync(couponFile, 'utf8'));
+            const resultByNum = new Map(processedResults.map(r => [r.couponNumber, r]));
+            if (Array.isArray(rawCoupons.coupons)) {
+                rawCoupons.coupons = rawCoupons.coupons.map(c => {
+                    const res = resultByNum.get(c.couponNumber);
+                    return {
+                        ...c,
+                        savedInAccount: !!(res && res.savedInAccount),
+                        screenshot: (res && res.screenshot) ? res.screenshot : c.screenshot,
+                        lastSaveAttemptAt: new Date().toISOString()
+                    };
+                });
+            }
+            rawCoupons.savedCount = savedCount;
+            rawCoupons.lastSaveAttemptAt = new Date().toISOString();
+            fs.writeFileSync(couponFile, JSON.stringify(rawCoupons, null, 2), 'utf8');
+        } catch (updateErr) {
+            console.warn('⚠️ nesine_coupons_today.json güncellenemedi:', updateErr.message);
+        }
+    }
+
     console.log('\n===================================================================');
-    console.log(`🎉 TEBRİKLER! ${processedResults.length} ADET KUPON NESİNE HESABINIZA KAYDEDİLDİ!`);
-    console.log('   Nesine.com -> Hesabım -> Kuponlarım bölümünden kontrol edebilirsiniz.');
+    if (savedCount > 0) {
+        console.log(`🎉 TEBRİKLER! ${savedCount}/${couponsToProcess.length} ADET KUPON NESİNE HESABINIZA KAYDEDİLDİ!`);
+        console.log('   Nesine.com -> Hesabım -> Kuponlarım bölümünden kontrol edebilirsiniz.');
+    } else {
+        console.error(`❌ HATA: 0/${couponsToProcess.length} kupon kaydedilebildi!`);
+        process.exitCode = 1;
+    }
     console.log('===================================================================');
 
     // Final Banner
