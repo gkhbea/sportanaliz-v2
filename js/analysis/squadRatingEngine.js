@@ -55,10 +55,36 @@ const SquadRatingEngine = {
         const formation = knownSquads ? knownSquads.formation : '4-2-3-1';
         const rawPlayers = knownSquads ? knownSquads.players : this.generateGenericPlayers(teamName, isHome, teamHash);
 
-        // Her oyuncu için son 10 maç reytinglerini (6.0 - 9.2 arası) ve form trendini hesapla
+        // Her oyuncu için son 10 maç reytinglerini (xG, yorgunluk ve sakatlık kalibrasyonlu) hesapla
+        const SimRef = (typeof window !== 'undefined' && window.SimulationEngine)
+            || (typeof global !== 'undefined' && global.SimulationEngine)
+            || (typeof require !== 'undefined' ? (() => { try { return require('./simulationEngine.js'); } catch (e) { return null; } })() : null);
+        const IntelRef = (typeof window !== 'undefined' && window.PlayerIntelService)
+            || (typeof global !== 'undefined' && global.PlayerIntelService)
+            || (typeof require !== 'undefined' ? (() => { try { return require('../services/playerIntelService.js'); } catch (e) { return null; } })() : null);
+        const simModel = (match && match.odds && SimRef && typeof SimRef.buildModel === 'function')
+            ? SimRef.buildModel(match.odds) : null;
+        const intel = (match && IntelRef && typeof IntelRef.getMatchIntel === 'function')
+            ? IntelRef.getMatchIntel(match) : (match && match.playerIntel ? match.playerIntel : null);
+        const lambdaVal = simModel ? (isHome ? simModel.lh : simModel.la) : null;
+        const calibratedTeamBase = lambdaVal !== null
+            ? Math.min(7.90, Math.max(6.55, 6.45 + Math.min(2.6, Math.max(0.3, lambdaVal)) * 0.54))
+            : (isHome ? 7.15 : 6.95);
+        const fatObj = intel ? (isHome ? intel.homeFatigue : intel.awayFatigue) : null;
+        const newsObj = intel && intel.news ? (isHome ? intel.news.homeNews : intel.news.awayNews) : null;
+        const espnObj = intel ? (isHome ? intel.homeEspn : intel.awayEspn) : null;
+        let intelAdj = 0;
+        if (fatObj && fatObj.fatigueLevel === 'HIGH') intelAdj -= 0.22;
+        else if (fatObj && fatObj.fatigueLevel === 'MODERATE') intelAdj -= 0.10;
+        else if (fatObj && fatObj.fatigueLevel === 'OPTIMAL') intelAdj += 0.08;
+        if (newsObj && newsObj.injurySeverity > 0) intelAdj -= Math.min(0.35, newsObj.injurySeverity * 0.11);
+        if (newsObj && newsObj.crisisOrRotation) intelAdj -= 0.15;
+        if (newsObj && newsObj.positiveBoost && !newsObj.injuryCount) intelAdj += 0.08;
+
         const players = rawPlayers.map((p, idx) => {
             const pHash = (teamHash * 31 + idx * 17 + p.number * 7) % 1000;
-            const baseRating = isHome ? (7.0 + (pHash % 15) / 10) : (6.8 + (pHash % 14) / 10);
+            const roleOffset = (p.isStar ? 0.25 : 0) + ((pHash % 9) - 4) * 0.06;
+            const baseRating = Math.min(8.6, Math.max(6.1, calibratedTeamBase + intelAdj + roleOffset));
 
             // Son 10 maçın maç bazlı reytingleri (En yeni maç en sonda: index 9)
             const last10Ratings = [];
@@ -137,13 +163,22 @@ const SquadRatingEngine = {
         const overall11Avg = parseFloat((players.reduce((s, p) => s + p.avgRating, 0) / 11).toFixed(2));
 
         // En formda oyuncu
-        const topFormPlayer = [...players].sort((a, b) => b.avgRating - a.avgRating)[0];
+        let topFormPlayer = [...players].sort((a, b) => b.avgRating - a.avgRating)[0];
+        if (espnObj && Array.isArray(espnObj.leaders) && espnObj.leaders[0]?.name) {
+            topFormPlayer = { ...topFormPlayer, name: `${espnObj.leaders[0].name} (${espnObj.leaders[0].value} ${espnObj.leaders[0].stat})`, isRealData: true };
+        } else if (isHome && intel && intel.props && Array.isArray(intel.props.stars) && intel.props.stars[0]) {
+            const st = intel.props.stars[0];
+            topFormPlayer = { ...topFormPlayer, name: st.name, avgRating: Math.max(topFormPlayer.avgRating, st.rating), isRealData: true };
+        }
 
         return {
             teamName,
             isHome,
             formation,
             players,
+            fatigue: fatObj || null,
+            news: newsObj || null,
+            espnForm: espnObj?.form || fatObj?.recentForm || '',
             averages: {
                 overall11: overall11Avg,
                 goalkeeper: gkAvg,

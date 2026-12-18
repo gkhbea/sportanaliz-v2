@@ -254,6 +254,9 @@ const NesineService = {
             firstHalfHome: null,
             firstHalfDraw: null,
             firstHalfAway: null,
+            firstHalfCs1X: null,
+            firstHalfCs12: null,
+            firstHalfCsX2: null,
             firstHalfUnder15: null,
             firstHalfOver15: null,
             hndSov: null,
@@ -302,8 +305,8 @@ const NesineService = {
                         });
                     }
 
-                    // MTID 11: 1.5 Alt / Üst (SOV 1.5)
-                    if ((mtid === 11 || (mtid === 12 && (sov === 1.5 || sov === '1.5'))) && Array.isArray(oca)) {
+                    // MTID 11 / MTID 20: 1.5 Alt / Üst (SOV 1.5)
+                    if ((mtid === 11 || ((mtid === 12 || mtid === 20) && (sov === 1.5 || sov === '1.5'))) && Array.isArray(oca)) {
                         odds.marketMbs['1.5ALT'] = odds.marketMbs['1.5UST'] = mMbs;
                         oca.forEach(o => {
                             const val = parseFloat(o.O || o.Odds || 0);
@@ -352,6 +355,7 @@ const NesineService = {
 
                     // MTID 7: İlk Yarı Sonucu (1X2)
                     if (mtid === 7 && Array.isArray(oca)) {
+                        odds.marketMbs.IY1 = odds.marketMbs.IYX = odds.marketMbs.IY2 = mMbs;
                         oca.forEach(o => {
                             const val = parseFloat(o.O || o.Odds || 0);
                             if (val > 1) {
@@ -362,8 +366,22 @@ const NesineService = {
                         });
                     }
 
+                    // MTID 8: İlk Yarı Çifte Şans (1-X, 1-2, X-2)
+                    if (mtid === 8 && Array.isArray(oca)) {
+                        odds.marketMbs.IYCS1X = odds.marketMbs.IYCS12 = odds.marketMbs.IYCSX2 = mMbs;
+                        oca.forEach(o => {
+                            const val = parseFloat(o.O || o.Odds || 0);
+                            if (val > 1) {
+                                if (o.N === 1) odds.firstHalfCs1X = val;
+                                else if (o.N === 2) odds.firstHalfCs12 = val;
+                                else if (o.N === 3) odds.firstHalfCsX2 = val;
+                            }
+                        });
+                    }
+
                     // MTID 14: İlk Yarı 1.5 Alt / Üst
-                    if (mtid === 14 && Array.isArray(oca)) {
+                    if (mtid === 14 && (sov === 1.5 || sov === '1.5' || !sov) && Array.isArray(oca)) {
+                        odds.marketMbs['IY1.5ALT'] = odds.marketMbs['IY1.5UST'] = mMbs;
                         oca.forEach(o => {
                             const val = parseFloat(o.O || o.Odds || 0);
                             if (val > 1) {

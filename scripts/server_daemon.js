@@ -31,6 +31,8 @@ const LOCK_FILE = path.join(DATA_CACHE_DIR, 'pipeline.lock');
 
 const TARGET_HOUR = 0;
 const TARGET_MINUTE = 15;
+const AFTERNOON_HOUR = 16;
+const AFTERNOON_MINUTE = 30;
 
 if (!fs.existsSync(DATA_CACHE_DIR)) {
     fs.mkdirSync(DATA_CACHE_DIR, { recursive: true });
@@ -54,9 +56,11 @@ function getState() {
     return {
         serverStartedAt: new Date().toISOString(),
         lastRunDate: null,
+        lastNightRunDate: null,
+        lastAfternoonRunDate: null,
         lastRunTime: null,
         lastRunStatus: 'Henüz çalışmadı',
-        nextScheduledRun: 'Her Gece 00:15',
+        nextScheduledRun: '00:15 & 16:30 (Çift Aşamalı)',
         history: []
     };
 }
@@ -182,7 +186,7 @@ function runSpawnWithTimeout(cmd, args, options, timeoutMs, label) {
     });
 }
 
-async function executeDailyPipeline(reason = 'Her Gece 00:15 Otonom Zamanlayıcı') {
+async function executeDailyPipeline(reason = 'Her Gece 00:15 Otonom Zamanlayıcı', pipelineOpts = {}) {
     if (isRunningTask) {
         const elapsed = Date.now() - currentTaskStartedAt;
         if (elapsed > WATCHDOG_MAX_MS) {
@@ -232,6 +236,7 @@ async function executeDailyPipeline(reason = 'Her Gece 00:15 Otonom Zamanlayıc�
         const electronExe = path.join(ROOT_DIR, 'node_modules', 'electron', 'dist', 'electron.exe');
 
         const env = { ...process.env, NESINE_BACKGROUND: '1' };
+        if (pipelineOpts.runTag) env.NESINE_RUN_TAG = String(pipelineOpts.runTag);
         delete env.ELECTRON_RUN_AS_NODE;
 
         if (fs.existsSync(electronExe)) {
@@ -271,6 +276,8 @@ async function executeDailyPipeline(reason = 'Her Gece 00:15 Otonom Zamanlayıc�
         const elapsedSec = ((Date.now() - startTime) / 1000).toFixed(1);
         const state = getState();
         state.lastRunDate = today;
+        if (pipelineOpts.windowKey === 'afternoon') state.lastAfternoonRunDate = today;
+        else if (pipelineOpts.windowKey === 'night') state.lastNightRunDate = today;
         state.lastRunTime = new Date().toLocaleTimeString('tr-TR');
         state.lastRunStatus = overallSuccess
             ? `BAŞARILI (${savedCount}/${totalCoupons} kupon)`
@@ -326,24 +333,40 @@ function checkScheduleTick() {
         }
     }
 
-    // Günün 00:15 vakti geldiyse ve bugün henüz çalıştırılmadıysa:
-    if (state.lastRunDate !== today) {
-        const isTargetWindow = (hour === TARGET_HOUR && minute >= TARGET_MINUTE) || (hour > TARGET_HOUR);
-        if (isTargetWindow) {
-            log(`⏰ [ZAMANLAYICI TETİKLENDİ] Saat ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}. Nesine kuponları kaydediliyor...`);
-            executeDailyPipeline(`Her Gece Saat 00:15 Zamanlanmış Görev (${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')})`);
+    // 1. Gece 00:15 açılış penceresi (00:15 - 16:29 arası bugün henüz çalışmadıysa)
+    const nightDone = (state.lastNightRunDate === today) || (state.lastRunDate === today);
+    if (!nightDone) {
+        const isNightWindow = (hour === TARGET_HOUR && minute >= TARGET_MINUTE) || (hour > TARGET_HOUR && (hour < AFTERNOON_HOUR || (hour === AFTERNOON_HOUR && minute < AFTERNOON_MINUTE)));
+        if (isNightWindow) {
+            log(`⏰ [00:15 GECE ZAMANLAYICISI] Saat ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}. Açılış garanti kuponları kaydediliyor...`);
+            executeDailyPipeline(`00:15 Açılış & Gece Görevi (${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')})`, { windowKey: 'night' });
+            return;
+        }
+    }
+
+    // 2. Akşamüstü 16:30 kadro/oran düşüşü penceresi
+    if (state.lastAfternoonRunDate !== today) {
+        const isAfternoonWindow = (hour > AFTERNOON_HOUR) || (hour === AFTERNOON_HOUR && minute >= AFTERNOON_MINUTE);
+        if (isAfternoonWindow) {
+            log(`⏰ [16:30 AKŞAMÜSTÜ ZAMANLAYICISI] Saat ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}. Kadro/düşen oranlı akşam garanti kuponları kaydediliyor...`);
+            executeDailyPipeline(`16:30 Akşamüstü Oran & Kadro Görevi (${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')})`, { windowKey: 'afternoon', runTag: 'A' });
         }
     }
 }
 
-// Windows Task Scheduler kaydı
+// Windows Task Scheduler kaydı (00:15 ve 16:30)
 function ensureWindowsTask() {
     try {
         const batPath = path.join(ROOT_DIR, 'NESINE_KUPON_OTOMATIK_EKLE.bat');
-        const taskName = 'SportAnaliz_Nesine_0015';
-        const cmd = `schtasks /Create /SC DAILY /TN "${taskName}" /TR "\\"${batPath}\\"" /ST 00:15 /F`;
-        execSync(cmd, { stdio: 'ignore' });
-        log(`🛡️ Windows Görev Zamanlayıcısı doğrulandı: ${taskName} (00:15)`);
+        const tasks = [
+            { name: 'SportAnaliz_Nesine_0015', time: '00:15' },
+            { name: 'SportAnaliz_Nesine_1630', time: '16:30' }
+        ];
+        tasks.forEach(t => {
+            const cmd = `schtasks /Create /SC DAILY /TN "${t.name}" /TR "\\"${batPath}\\"" /ST ${t.time} /F`;
+            execSync(cmd, { stdio: 'ignore' });
+            log(`🛡️ Windows Görev Zamanlayıcısı doğrulandı: ${t.name} (${t.time})`);
+        });
     } catch (e) {
         log(`Windows Görev Zamanlayıcı bildirimi: ${e.message}`);
     }
@@ -391,12 +414,15 @@ const server = http.createServer((req, res) => {
         let picksHtml = '';
         (c.picks || []).forEach(p => {
             const simBadge = p.simProb != null ? `<span style="color:#38BDF8;font-size:11px;margin-left:8px;">🎲 Sim: %${p.simProb} · Adil: ${p.fairOdd || '-'} · MBS ${p.mbs || 3}</span>` : '';
+            const sharpBadgeHtml = p.sharpBadge ? `<span style="color:#10B981;font-size:11px;margin-left:6px;background:rgba(16,185,129,0.12);padding:1px 6px;border-radius:4px;">${p.sharpBadge}</span>` : '';
             picksHtml += `
                 <div style="background:#1E293B;padding:8px 12px;border-radius:6px;margin-bottom:6px;font-size:13px;display:flex;justify-content:space-between;align-items:center;">
                     <div>
                         <b>${p.timeStr || ''}</b> ${p.homeTeam} - ${p.awayTeam} 
                         <span style="color:#10B981;font-weight:bold;margin-left:8px;">${p.pickTitle}</span>
-                        ${simBadge}
+                        ${simBadge}${sharpBadgeHtml}
+                        ${p.playerRating ? `<div style="color:#C084FC;font-size:11px;margin-top:2px;">🏃 ${p.playerRating}</div>` : ''}
+                        ${p.newsSummary ? `<div style="color:#FDA4AF;font-size:11px;margin-top:2px;">📰 ${p.newsSummary}</div>` : ''}
                         ${p.siteReview ? `<div style="color:#94A3B8;font-size:11px;margin-top:2px;">✍️ ${p.siteReview}</div>` : ''}
                     </div>
                     <div style="background:#334155;color:#F59E0B;padding:3px 8px;border-radius:4px;font-weight:bold;">${p.odd}</div>
@@ -459,7 +485,7 @@ const server = http.createServer((req, res) => {
             <div class="grid">
                 <div class="card">
                     <div class="card-title">⏰ Zamanlanmış Saat</div>
-                    <div class="card-value" style="color: #38BDF8;">Her Gece 00:15</div>
+                    <div class="card-value" style="color: #38BDF8; font-size: 16px;">00:15 &amp; 16:30 (Çift Aşamalı)</div>
                 </div>
                 <div class="card">
                     <div class="card-title">👤 Nesine Hesabı</div>
@@ -532,7 +558,7 @@ server.listen(PORT, '0.0.0.0', () => {
     log(`===================================================================`);
     log(`🟢 SPORTANALIZ PRO SERVER BAŞLATILDI`);
     log(`📡 Web Dashboard: http://localhost:${PORT}`);
-    log(`⏰ Otomatik Kupon Zamanı: Her Gece 00:15`);
+    log(`⏰ Otomatik Kupon Zamanı: Her Gün 00:15 & 16:30`);
     log(`👤 Nesine Üye: 14410079556`);
     log(`===================================================================`);
 

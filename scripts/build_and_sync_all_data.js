@@ -7,6 +7,9 @@ const CACHE_DIR = path.join(__dirname, '..', 'data_cache');
 globalThis.__REQUIRE_REAL_ODDS = true;
 const NesineService = require('../js/services/nesineService.js');
 const CouponEngine = require('../js/analysis/couponEngine.js');
+const SharpOddsService = require('../js/services/sharpOddsService.js');
+const CalibrationTracker = require('../js/analysis/calibrationTracker.js');
+const PlayerIntelService = require('../js/services/playerIntelService.js');
 let HistoricalCouponsService = null;
 try {
     HistoricalCouponsService = require('../js/services/historicalCouponsService.js');
@@ -51,11 +54,93 @@ async function main() {
     const dStr = String(now.getDate()).padStart(2, '0');
     const mStr = String(now.getMonth() + 1).padStart(2, '0');
     const yStr = now.getFullYear();
-    const todayDot = `${dStr}.${mStr}.${yStr}`; // 31.10.2026
-    const todayIso = `${yStr}-${mStr}-${dStr}`; // 2026-10-31
+    const todayDot = `${dStr}.${mStr}.${yStr}`; // 18.12.2026
+    const todayIso = `${yStr}-${mStr}-${dStr}`; // 2026-12-18
 
-    // KULLANICI KURALI: "iptal et bugunden basla maclara", "canlı oynananları seçme"
-    // Sadece henüz başlamamış (yaklaşan) maçları filtrele
+    // 2. Maçkolik canlı skorlarını (ve ilk yarı skorlarını) önce çek + öz-öğrenme kalibrasyonunu güncelle
+    console.log('📡 [1/3] Maçkolik skorları ve kalibrasyon ağırlıkları güncelleniyor...');
+    const mackolikUrl = `https://vd.mackolik.com/livedata?date=${dStr}/${mStr}/${yStr}`;
+    let liveMatches = [];
+    try {
+        const mRes = await fetch(mackolikUrl, {
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                'Referer': 'https://arsiv.mackolik.com/'
+            },
+            signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined
+        });
+        if (mRes.ok) {
+            const mData = await mRes.json();
+            const rawM = mData.m || [];
+            rawM.forEach(item => {
+                const home = item[2];
+                const away = item[4];
+                if (!home || !away) return;
+                const hScore = (item[12] !== '' && item[12] !== undefined && item[12] !== null) ? parseInt(item[12], 10) : null;
+                const aScore = (item[13] !== '' && item[13] !== undefined && item[13] !== null) ? parseInt(item[13], 10) : null;
+                const htRaw = String(item[7] || '');
+                let htH = null, htA = null;
+                if (htRaw.includes('-')) {
+                    const htParts = htRaw.split('-');
+                    const p0 = parseInt(htParts[0], 10);
+                    const p1 = parseInt(htParts[1], 10);
+                    if (!isNaN(p0) && !isNaN(p1)) { htH = p0; htA = p1; }
+                }
+                const stCode = item[5];
+                const st = String(item[6] || item[5] || '');
+                let status = 'NOT_STARTED';
+                let minute = item[16] || '';
+                if (stCode === 4 || stCode === 13 || st === 'MS' || st.includes('Bitti') || st.includes('MS')) {
+                    status = 'FINISHED';
+                    minute = 'MS';
+                } else if (st === 'IY' || st.includes('İY')) {
+                    status = 'LIVE';
+                    minute = 'İY';
+                } else if (hScore !== null && aScore !== null) {
+                    status = 'LIVE';
+                    if (!minute) minute = 'Canlı';
+                }
+
+                liveMatches.push({
+                    id: `mackolik_${item[0]}`,
+                    source: 'Mackolik',
+                    homeTeam: home,
+                    awayTeam: away,
+                    league: item[36] ? `${item[36][1] || ''} ${item[36][3] || ''}`.trim() : 'Lig',
+                    dateStr: todayDot,
+                    timeStr: item[1] || '20:00',
+                    homeScore: hScore !== null ? hScore : 0,
+                    awayScore: aScore !== null ? aScore : 0,
+                    halfTimeHome: htH,
+                    halfTimeAway: htA,
+                    status,
+                    minute,
+                    isLive: status === 'LIVE',
+                    isFinished: status === 'FINISHED'
+                });
+            });
+            console.log(`✅ Maçkolik canlı skorları alındı: ${liveMatches.length} maç`);
+        }
+    } catch (e) {
+        console.warn('Maçkolik çekme hatası:', e.message);
+    }
+
+    const liveScoreTodayPath = path.join(CACHE_DIR, `live_scores_feed_today_${todayIso}.json`);
+    const liveScoreGenericPath = path.join(CACHE_DIR, 'live_scores_feed_today.json');
+    if (liveMatches.length > 0) {
+        fs.writeFileSync(liveScoreTodayPath, JSON.stringify(liveMatches, null, 2), 'utf8');
+        fs.writeFileSync(liveScoreGenericPath, JSON.stringify(liveMatches, null, 2), 'utf8');
+    }
+
+    // Kalibrasyon geri beslemesi ve açılış/Avrupa keskin oran sinyalleri
+    const calState = CalibrationTracker.updateCalibrationFromResults(CACHE_DIR);
+    console.log(`🧠 Kalibrasyon durumu: ${calState.totalEvaluated || 0} sonuçlanmış seçim değerlendirildi.`);
+
+    SharpOddsService.trackAndCompareOpeningOdds(parsedMatches, CACHE_DIR, todayIso);
+    const extSharp = await SharpOddsService.fetchExternalSharpOdds(CACHE_DIR);
+    console.log(`🌍 Düşen & keskin oran sinyali hazır (${extSharp.length} uluslararası maç eşleştirilebilir).`);
+
+    // 3. Sadece henüz başlamamış (yaklaşan) maçları filtrele ve dinamik garanti havuzundan kupon üret
     const nowMs = Date.now();
     const futureMatches = parsedMatches.filter(m => {
         if (!m.matchDate) return true;
@@ -63,22 +148,26 @@ async function main() {
         return isNaN(mt) || mt > (nowMs + 5 * 60 * 1000);
     });
 
-    console.log(`📡 [2/3] Bugünün (${todayDot}) henüz başlamamış ${futureMatches.length} maçından Monte Carlo simülasyonlu seans kuponları üretiliyor...`);
-    const sessionRes = CouponEngine.generateSessionCoupons(futureMatches, true);
-    let fullCoupons = sessionRes.all || [];
+    // 3.1 Oyuncu Reytingi, Fiziksel Dinlenme/Yorgunluk (7g Maçkolik), ESPN Liderler ve Google News Sakatlık/Haber Tarama
+    console.log('🏥 [2/3] Oyuncu reytingi, fiziksel kondisyon ve sakatlık/kadro haberleri toplanıyor...');
+    await PlayerIntelService.enrichMatchesWithIntel(
+        futureMatches,
+        CACHE_DIR,
+        (m) => !CalibrationTracker.isBlacklistedLeague(m.league)
+    );
+    console.log('✅ Oyuncu reytingi, kondisyon ve haber istihbaratı maç havuzuna işlendi.');
 
-    if (fullCoupons.length === 0) {
-        const evening = CouponEngine.generateDailyCoupons(futureMatches, true, 5, 'evening');
-        const noon = CouponEngine.generateDailyCoupons(futureMatches, true, 5, 'noon');
-        const morning = CouponEngine.generateDailyCoupons(futureMatches, true, 5, 'morning');
-        fullCoupons = [...evening, ...noon, ...morning];
-        if (fullCoupons.length === 0) {
-            fullCoupons = CouponEngine.generateDailyCoupons(futureMatches, true, 5, 'all');
-        }
-    }
-    console.log(`✅ ${fullCoupons.length} adet bugünün dinamik seans kuponu üretildi (Akşam: ${sessionRes.evening?.length || 0}, Öğlen: ${sessionRes.noon?.length || 0}, Sabah: ${sessionRes.morning?.length || 0}).`);
+    console.log(`📡 [3/3] Bugünün (${todayDot}) henüz başlamamış ${futureMatches.length} maçından çoklu marketli dinamik garanti kuponlar üretiliyor...`);
+    const fullCoupons = CouponEngine.generateDynamicGuaranteeCoupons(futureMatches, {
+        sharpService: SharpOddsService,
+        calibration: CalibrationTracker,
+        playerIntel: PlayerIntelService,
+        timeSlot: 'all',
+        maxCoupons: 15
+    });
+    console.log(`✅ ${fullCoupons.length} adet dinamik garanti kuponu üretildi (Havuz: ${fullCoupons[0]?.guaranteePoolSize || 0} garanti maç).`);
 
-    // 3. nesine_coupons_today.json formatına dönüştür
+    // 4. nesine_coupons_today.json formatına dönüştür
     const formattedCoupons = fullCoupons.map((c, idx) => {
         const couponNumber = idx + 1;
         const name = `${todayDot} - ${couponNumber}`;
@@ -102,12 +191,17 @@ async function main() {
                 matchText,
                 matchRating: m.matchRating || '',
                 playerRating: m.playerRating || '',
+                newsSummary: m.newsSummary || '',
                 siteReview: m.siteReview || '',
                 analysisDetail: m.analysisDetail || '',
                 confidence: m.confidence || m.confidenceScore || 85,
                 simProb: m.simProb ?? m.probability ?? null,
+                safetyScore: m.safetyScore ?? null,
                 fairOdd: m.fairOdd ?? null,
                 edgePct: m.edgePct ?? m.valueEdge ?? null,
+                dropPct: m.dropPct ?? null,
+                sharpEdgePct: m.sharpEdgePct ?? null,
+                sharpBadge: m.sharpBadge || '',
                 mbs: m.mbs || 3,
                 xgSim: m.xgSim || '',
                 topScoresText: m.topScoresText || ''
@@ -123,10 +217,11 @@ async function main() {
             name,
             title: c.title,
             subtitle: c.subtitle || '',
-            badge: c.badge || '💎 Garantör',
+            badge: c.badge || '🛡️ Garantör',
             totalOdd: parseFloat(c.totalOdd) || 2.50,
             winProbability: c.winProbability ?? null,
             avgProbability: c.avgProbability ?? c.avgLegProbability ?? null,
+            guaranteePoolSize: c.guaranteePoolSize ?? null,
             simulation: c.simulation || null,
             picks,
             savedInAccount: false,
@@ -142,6 +237,7 @@ async function main() {
         date: todayDot,
         userAccount: '14410079556',
         totalCoupons: formattedCoupons.length,
+        guaranteePoolSize: formattedCoupons[0]?.guaranteePoolSize || 0,
         sessions: {
             morning: formattedCoupons.filter(c => c.timeSlot === 'morning').length,
             noon: formattedCoupons.filter(c => c.timeSlot === 'noon').length,
@@ -154,68 +250,6 @@ async function main() {
     fs.writeFileSync(nesineCouponsPath, JSON.stringify(nesineCouponsFile, null, 2), 'utf8');
     console.log(`💾 [KAYDEDİLDİ] ${nesineCouponsPath}`);
 
-    // 4. Maçkolik Canlı Skorlarını çek ve kaydet
-    console.log('📡 [2/3] Maçkolik & ESPN canlı skorları çekiliyor...');
-    const mackolikUrl = `https://vd.mackolik.com/livedata?date=${dStr}/${mStr}/${yStr}`;
-    let liveMatches = [];
-    try {
-        const mRes = await fetch(mackolikUrl, {
-            headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                'Referer': 'https://arsiv.mackolik.com/'
-            },
-            signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined
-        });
-        if (mRes.ok) {
-            const mData = await mRes.json();
-            const rawM = mData.m || [];
-            rawM.forEach(item => {
-                const home = item[2];
-                const away = item[4];
-                if (!home || !away) return;
-                const hScore = (item[12] !== '' && item[12] !== undefined && item[12] !== null) ? parseInt(item[12], 10) : null;
-                const aScore = (item[13] !== '' && item[13] !== undefined && item[13] !== null) ? parseInt(item[13], 10) : null;
-                const st = String(item[5] || item[6] || '');
-                let status = 'NOT_STARTED';
-                let minute = item[16] || '';
-                if (st === 'MS' || st.includes('Bitti') || st.includes('MS')) {
-                    status = 'FINISHED';
-                    minute = 'MS';
-                } else if (st === 'IY' || st.includes('İY')) {
-                    status = 'LIVE';
-                    minute = 'İY';
-                } else if (hScore !== null && aScore !== null) {
-                    status = 'LIVE';
-                    if (!minute) minute = 'Canlı';
-                }
-
-                liveMatches.push({
-                    id: `mackolik_${item[0]}`,
-                    source: 'Mackolik',
-                    homeTeam: home,
-                    awayTeam: away,
-                    league: item[36] || 'Lig',
-                    dateStr: todayDot,
-                    timeStr: item[1] || '20:00',
-                    homeScore: hScore !== null ? hScore : 0,
-                    awayScore: aScore !== null ? aScore : 0,
-                    status,
-                    minute,
-                    isLive: status === 'LIVE',
-                    isFinished: status === 'FINISHED'
-                });
-            });
-            console.log(`✅ Maçkolik canlı skorları alındı: ${liveMatches.length} maç`);
-        }
-    } catch (e) {
-        console.warn('Maçkolik çekme hatası:', e.message);
-    }
-
-    // Live score dosyalarını diske yaz
-    const liveScoreTodayPath = path.join(CACHE_DIR, `live_scores_feed_today_${todayIso}.json`);
-    const liveScoreGenericPath = path.join(CACHE_DIR, 'live_scores_feed_today.json');
-    fs.writeFileSync(liveScoreTodayPath, JSON.stringify(liveMatches, null, 2), 'utf8');
-    fs.writeFileSync(liveScoreGenericPath, JSON.stringify(liveMatches, null, 2), 'utf8');
     console.log(`💾 [KAYDEDİLDİ] Canlı skor önbellekleri:\n  - ${path.basename(liveScoreTodayPath)}\n  - ${path.basename(liveScoreGenericPath)}`);
 
     console.log('🎉 [BİTTİ] Tüm güncel veriler ve kuponlar başarıyla üretildi ve diske kaydedildi.');

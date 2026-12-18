@@ -6,6 +6,15 @@ if (typeof window === 'undefined' && typeof require !== 'undefined') {
     if (!global.EditorEngine) global.EditorEngine = require('./editorEngine.js');
     if (!global.FormAnalyzer) global.FormAnalyzer = require('./formAnalyzer.js');
     if (!global.SimulationEngine) global.SimulationEngine = require('./simulationEngine.js');
+    if (!global.SharpOddsService) {
+        try { global.SharpOddsService = require('../services/sharpOddsService.js'); } catch (e) {}
+    }
+    if (!global.CalibrationTracker) {
+        try { global.CalibrationTracker = require('./calibrationTracker.js'); } catch (e) {}
+    }
+    if (!global.PlayerIntelService) {
+        try { global.PlayerIntelService = require('../services/playerIntelService.js'); } catch (e) {}
+    }
 }
 
 /**
@@ -152,9 +161,9 @@ const CouponEngine = {
             return true;
         }
 
-        // 1.5 Alt / Üst: MTID === 11 (Tam Maç 1.5)
+        // 1.5 Alt / Üst: MTID === 11 / 20 (Tam Maç 1.5)
         if (marketType === 'OVER15' || marketType === '1.5UST' || marketType === '1.5ALT' || marketType === 'OVER_15') {
-            return rawMarkets.some(m => (m.MTID === 11 || (m.MTID === 12 && (m.SOV === 1.5 || m.SOV === '1.5'))) && isOpenMkt(m));
+            return rawMarkets.some(m => (m.MTID === 11 || ((m.MTID === 12 || m.MTID === 20) && (m.SOV === 1.5 || m.SOV === '1.5'))) && isOpenMkt(m));
         }
 
         // 3.5 Alt / Üst: MTID === 13
@@ -162,7 +171,33 @@ const CouponEngine = {
             return rawMarkets.some(m => (m.MTID === 13 || (m.MTID === 12 && (m.SOV === 3.5 || m.SOV === '3.5'))) && isOpenMkt(m));
         }
 
-        // İlk Yarı 0.5 / 1.5
+        // 1. Yarı Sonucu: MTID === 7
+        if (marketType === 'IY1' || marketType === 'IYX' || marketType === 'IY2' || marketType === 'IY_1' || marketType === 'IY_X' || marketType === 'IY_2') {
+            if (!rawMarkets.some(m => m.MTID === 7 && isOpenMkt(m))) return false;
+            if (marketType === 'IY1' || marketType === 'IY_1') return (odds.firstHalfHome || 0) > 1.01;
+            if (marketType === 'IYX' || marketType === 'IY_X') return (odds.firstHalfDraw || 0) > 1.01;
+            if (marketType === 'IY2' || marketType === 'IY_2') return (odds.firstHalfAway || 0) > 1.01;
+            return true;
+        }
+
+        // 1. Yarı Çifte Şans: MTID === 8
+        if (marketType === 'IYCS1X' || marketType === 'IYCS12' || marketType === 'IYCSX2') {
+            if (!rawMarkets.some(m => m.MTID === 8 && isOpenMkt(m))) return false;
+            if (marketType === 'IYCS1X') return (odds.firstHalfCs1X || 0) > 1.01;
+            if (marketType === 'IYCS12') return (odds.firstHalfCs12 || 0) > 1.01;
+            if (marketType === 'IYCSX2') return (odds.firstHalfCsX2 || 0) > 1.01;
+            return true;
+        }
+
+        // 1. Yarı 1.5 Alt / Üst: MTID === 14
+        if (marketType === 'IY1.5ALT' || marketType === 'IY1.5UST' || marketType === 'IY_15_ALT' || marketType === 'IY_15_UST') {
+            if (!rawMarkets.some(m => m.MTID === 14 && (m.SOV === 1.5 || m.SOV === '1.5' || !m.SOV) && isOpenMkt(m))) return false;
+            if (marketType === 'IY1.5ALT' || marketType === 'IY_15_ALT') return (odds.firstHalfUnder15 || 0) > 1.01;
+            if (marketType === 'IY1.5UST' || marketType === 'IY_15_UST') return (odds.firstHalfOver15 || 0) > 1.01;
+            return true;
+        }
+
+        // İlk Yarı 0.5 / 1.5 (eski uyumluluk)
         if (marketType === 'HT_05_OVER' || marketType === 'IY0.5UST') {
             return rawMarkets.some(m => (m.MTID === 455 || m.MTID === 457 || m.MTID === 256 || m.MTID === 14) && isOpenMkt(m));
         }
@@ -297,434 +332,326 @@ const CouponEngine = {
     generateDailyCoupons(matches = [], forceNew = false, maxCoupons = null, timeSlot = 'all', sharedTracker = null) {
         const todayStr = new Date().toISOString().slice(0, 10);
 
-        if (!forceNew && this.cachedCoupons && Array.isArray(this.cachedCoupons) && this.cachedCoupons.length > 0 && this.cachedCoupons.length <= 5 && (!timeSlot || timeSlot === 'all')) {
-            return this.cachedCoupons;
+        if (!forceNew && this.cachedCoupons && Array.isArray(this.cachedCoupons) && this.cachedCoupons.length > 0 && (!timeSlot || timeSlot === 'all')) {
+            return maxCoupons ? this.cachedCoupons.slice(0, maxCoupons) : this.cachedCoupons;
         }
 
         if (!matches || matches.length === 0) {
             return [];
         }
 
-        // KULLANICI KURALI: "bilyoner ve nesie.comda bahisler acılmıssa kupona dahil et eger bahis oynanmıyorsa kupona yazma"
+        // Çoklu marketli (MS, ÇŞ, Alt/Üst, KG, İY) dinamik garanti kupon motorunu kullan
+        const dynamicCoupons = this.generateDynamicGuaranteeCoupons(matches, {
+            timeSlot: timeSlot || 'all',
+            maxCoupons: maxCoupons ? parseInt(maxCoupons, 10) : 15
+        });
+
+        if (!timeSlot || timeSlot === 'all') {
+            this.cachedCoupons = dynamicCoupons;
+            this.lastGeneratedAt = new Date();
+            try {
+                if (typeof localStorage !== 'undefined' && Array.isArray(dynamicCoupons) && dynamicCoupons.length > 0) {
+                    localStorage.setItem('sportanaliz_coupons_by_date_' + todayStr, JSON.stringify(dynamicCoupons));
+                }
+            } catch (e) {}
+        }
+
+        return dynamicCoupons;
+    },
+
+    /**
+     * Kullanıcı Kuralı: "sadece ms olmasın alt üst var yok iy hangisi daha garantiyse ona yönlendirsin
+     * kuponda fazla olacak diye bir kaide yok bugun garanti mac sayısı 10dur en garantiden baslayarak secersin
+     * kuponları yarın 30 mac olur ona göre secersin kupon sayısını"
+     *
+     * Sabit kupon sayısı zorlaması olmadan günün tüm uygun maçlarından en yüksek tutma ihtimalli
+     * marketi seçip MBS (1/2/3) uyumlu kuponları en garantiden başlayarak oluşturur.
+     */
+    generateDynamicGuaranteeCoupons(matches = [], options = {}) {
+        const SimRef = (typeof window !== 'undefined' && window.SimulationEngine)
+            || (typeof global !== 'undefined' && global.SimulationEngine)
+            || (typeof require !== 'undefined' ? require('./simulationEngine.js') : null);
+        const SharpRef = options.sharpService
+            || (typeof window !== 'undefined' && window.SharpOddsService)
+            || (typeof global !== 'undefined' && global.SharpOddsService)
+            || null;
+        const CalRef = options.calibration
+            || (typeof window !== 'undefined' && window.CalibrationTracker)
+            || (typeof global !== 'undefined' && global.CalibrationTracker)
+            || null;
+        const IntelRef = options.playerIntel
+            || (typeof window !== 'undefined' && window.PlayerIntelService)
+            || (typeof global !== 'undefined' && global.PlayerIntelService)
+            || null;
+        const SquadRef = (typeof window !== 'undefined' && window.SquadRatingEngine)
+            || (typeof global !== 'undefined' && global.SquadRatingEngine)
+            || (typeof SquadRatingEngine !== 'undefined' ? SquadRatingEngine : null);
+
+        if (!SimRef || typeof SimRef.buildModel !== 'function') return [];
+
+        const timeSlot = options.timeSlot || 'all';
+        const maxCouponsLimit = options.maxCoupons || 15;
         const bettingOpenMatches = (matches || []).filter(m => this.isBettingOpenOnPlatforms(m));
         const todayMatches = bettingOpenMatches.filter(m => this._isMatchToday(m));
-        let targetMatches = todayMatches.length >= 15 ? todayMatches : bettingOpenMatches;
-
-        // KULLANICI KURALI: 
-        // "saat 00:00dan 12:00a kadar sabaha macları olacak 12:00 18:00a kadar olana maclar öglen macları 18:00 dan da 23:59 a kadar olan maclar aksam macları olacak"
-        // "mac yoksa kupon yapma şart değil her vakit 5 kupon hazırlaman garanti saglam olsun 5den az olsun"
+        let poolMatches = todayMatches.length >= 8 ? todayMatches : bettingOpenMatches;
         if (timeSlot && timeSlot !== 'all') {
-            targetMatches = targetMatches.filter(m => this.getMatchTimeSlot(m) === timeSlot);
-            if (targetMatches.length < 3) {
-                // Seans için en az 3 banko maç yoksa kesinlikle kupon üretilmez ("maç yoksa kupon yapma")
-                return [];
+            poolMatches = poolMatches.filter(m => this.getMatchTimeSlot(m) === timeSlot);
+        }
+
+        this.poolSourceLabel = 'Dinamik Garanti Havuzu (MS + ÇŞ + Alt/Üst + KG + İY + Oyuncu/Sakatlık/Kondisyon)';
+
+        const qualifiedMatches = [];
+        poolMatches.forEach(match => {
+            if (!match || (CalRef && CalRef.isBlacklistedLeague(match.league))) return;
+            if (/u17|u18|u19|u20|u21|u23|gen[cç]|rezerv|reserves|amat[oö]r|kad[ıi]n|haz[ıi]rl[ıi]k/i.test(String(match.league || ''))) return;
+
+            const effOdds = match.commonOdds || match.odds || {};
+            const simModel = SimRef.buildModel(effOdds);
+            if (!simModel) return;
+            if (simModel.fitRmse > 0.042 || simModel.overround1x2 > 25.5) return;
+
+            const matchIntel = (IntelRef && typeof IntelRef.getMatchIntel === 'function')
+                ? IntelRef.getMatchIntel(match)
+                : (match.playerIntel || null);
+            const squad = (SquadRef && typeof SquadRef.generateSquadAnalysis === 'function')
+                ? SquadRef.generateSquadAnalysis(match)
+                : null;
+
+            const signalProvider = (m, mc, odd) => {
+                const sig = (SharpRef && typeof SharpRef.getMatchMarketSignal === 'function')
+                    ? SharpRef.getMatchMarketSignal(m, mc, odd)
+                    : { dropPct: null, sharpEdgePct: null, sharpProbPct: null, driftingWarning: false, badgeText: '' };
+                const calibrationMult = (CalRef && typeof CalRef.getCalibrationMultiplier === 'function')
+                    ? CalRef.getCalibrationMultiplier(m.league, mc)
+                    : 1.0;
+                const intelAdj = (IntelRef && typeof IntelRef.evaluateMarketAdjustment === 'function')
+                    ? IntelRef.evaluateMarketAdjustment(m, mc, matchIntel, squad, sig)
+                    : { intelScoreDelta: 0, intelBlocked: false, blockReason: '', badges: [] };
+                return { ...sig, calibrationMult, ...intelAdj };
+            };
+
+            const cands = SimRef.candidatesForMatch(match, simModel, signalProvider);
+            const validCands = [];
+
+            let playerRatingText = '';
+            if (squad && squad.homeSquad && squad.awaySquad) {
+                const hAvg = squad.homeSquad.averages.overall11;
+                const aAvg = squad.awaySquad.averages.overall11;
+                const star = squad.homeSquad.topFormPlayer;
+                const physStr = matchIntel?.physText ? ` | ${matchIntel.physText}` : '';
+                const starsExtra = matchIntel?.starsText ? ` | ⭐ ${matchIntel.starsText}` : (star ? ` | Yıldız: ${star.name} (${star.avgRating})` : '');
+                playerRatingText = `İlk 11: ${hAvg} vs ${aAvg}${physStr}${starsExtra}`;
+            } else if (matchIntel && (matchIntel.physText || matchIntel.starsText)) {
+                playerRatingText = [matchIntel.physText, matchIntel.starsText].filter(Boolean).join(' | ');
             }
-        }
+            const newsSummaryText = matchIntel?.newsSummaryText || '';
 
-        this.poolSourceLabel = 'Günün Maçları (Bugünün Bülteni)';
+            cands.forEach(c => {
+                if (c.odd < 1.22 || c.odd > 1.95) return;
+                if (c.mbs > 3) return;
+                if (!this.isMarketOpenOnPlatforms(match, c.marketCode)) return;
+                if (c.dropPct !== null && c.dropPct <= -6.0) return;
 
-        // 2. Maç havuzunu analiz et
-        let pool = this._buildAnalysisPool(targetMatches);
-        if (pool.length < 10 && targetMatches !== bettingOpenMatches && (!timeSlot || timeSlot === 'all')) {
-            pool = this._buildAnalysisPool(bettingOpenMatches);
-        }
-        if (pool.length === 0) return [];
+                const sigObj = signalProvider(match, c.marketCode, c.odd);
+                if (sigObj.intelBlocked) return;
 
-        const usedMatchKeys = new Set();
-        const usedPicksByMatch = (sharedTracker && sharedTracker.usedPicksByMatch) || new Map();
-        const usedCategoriesByMatch = (sharedTracker && sharedTracker.usedCategoriesByMatch) || new Map();
-        const matchUsageCount = (sharedTracker && sharedTracker.matchUsageCount) || new Map();
-        const getMatchKey = m => (m.id || (m.homeTeam + '_' + m.awayTeam));
+                const hasPositiveSharp = (c.dropPct !== null && c.dropPct >= 4.0) || (c.sharpEdgePct !== null && c.sharpEdgePct >= 1.5);
+                const minProb = c.mbs <= 2 ? (hasPositiveSharp ? 65 : 67) : 73;
+                const minSafety = c.mbs <= 2 ? 64 : 70;
+                if (c.simProbPct < minProb || c.safetyScore < minSafety) return;
 
-        // Kullanıcı Kuralı: "Aynı maçlardan en fazla 2 tane kuponda maç olsun"
-        // Kullanıcı Kuralı: "Bülteni gece gündüz diye ayırma, bütün gün olarak hazırla kuponları en garanti maçlardan"
-        // Kullanıcı Kuralı: "Aynı maçları ms veya alt üst olarak veya korner sarı kart oyna, aynı sonuçla oynama"
-        const MAIN_TABLE_CODES = new Set([
-            'MS1', 'MSX', 'MS2', 'MS_1', 'MS_X', 'MS_2',
-            'CS1X', 'CS12', 'CSX2', 'DC_1X', 'DC_12', 'DC_X2',
-            '2.5ALT', '2.5UST', 'UNDER25', 'OVER25', 'OVER_25', 'UNDER_25',
-            'KG_VAR', 'KG_YOK', 'BTTS_Y', 'BTTS_N'
-        ]);
-        const isChaosLeague = (l) => /u19|u20|u21|u23|genç|rezerv|reserves|amatör|kadın/i.test(String(l || ''));
+                const topScoresText = simModel.topScores
+                    ? simModel.topScores.slice(0, 3).map(s => `${s.score} (%${s.prob})`).join(', ')
+                    : '';
+                const drawProtText = c.drawProtected ? '' : ((c.marketCode.startsWith('CS') || c.marketCode.startsWith('IYCS')) ? '🛡️ Beraberlik Korumalı' : '');
+                const badgeParts = [sigObj.badgeText, ...(sigObj.badges || []), drawProtText].filter(Boolean);
 
-        const selectPicksForCoupon = (filterFn, sortFn, count = 3, allowReuse = false, maxAllowedMbs = 3) => {
-            const candidates = [];
-            pool.forEach(item => {
-                // KULLANICI KURALI: "Bilyoner ve Nesine.com'da bahisler açılmışsa kupona dahil et, eğer bahis oynanmıyorsa kupona yazma"
-                if (!this.isBettingOpenOnPlatforms(item.match)) return;
-
-                // KULLANICI KURALI: Kesin Seans Saat Sınırı Kontrolü (Sabah 00:00-12:00, Öğlen 12:00-18:00, Akşam 18:00-23:59)
-                if (timeSlot && timeSlot !== 'all') {
-                    if (this.getMatchTimeSlot(item.match) !== timeSlot) return;
+                let siteReview = '4 Platform Analist Konsensüsü';
+                if (match.editorChoices && match.editorChoices.length > 0) {
+                    const c0 = match.editorChoices[0];
+                    siteReview = `Nesine.com (${c0.name}): ${c0.outcomeName} (${c0.odd}) · ${match.editorChoices.length} Uzman Yorumu`;
                 }
 
-                // Genç / rezerv / kadın / amatör yüksek varyanslı ligleri tüm ana kuponlardan çıkar
-                if (isChaosLeague(item.match?.league)) return;
-
-                // İstatistiksel tuzak filtresi (yalnızca simülasyonu olan, düşük RMSE ve makul İddaa marjlı maçlar)
-                if (!item.simModel) return;
-                if (item.simModel.fitRmse > 0.045) return;
-                if (item.simModel.overround1x2 > 26.5) return;
-
-                const key = getMatchKey(item.match);
-                const prevPicks = usedPicksByMatch.get(key) || new Set();
-                const prevCats = usedCategoriesByMatch.get(key) || new Set();
-                const currentUsage = matchUsageCount.get(key) || 0;
-
-                // KULLANICI KURALI: Aynı maçtan EN FAZLA 2 TANE kuponda maç olabilir!
-                if (currentUsage >= 2) return;
-                if (!allowReuse && currentUsage >= 1) return;
-
-                item.candidates.forEach(c => {
-                    const mCode = String(c.marketCode || '').toUpperCase();
-                    if (!MAIN_TABLE_CODES.has(mCode)) return;
-
-                    // MBS (1, 2, 3, 4) uyumu: kupondaki maç sayısı >= en yüksek MBS olmalı
-                    const pickMbs = Number(c.mbs || item.match?.odds?.marketMbs?.[mCode] || item.match?.odds?.mbs || item.match?.mbs || 4);
-                    if (pickMbs > maxAllowedMbs) return;
-
-                    // KULLANICI KURALI & KALİTE: Minimum Oran 1.22 (canlı bültende 1.11'e düşen zayıf oranları önler)
-                    const oddVal = parseFloat(c.odd) || 0;
-                    if (oddVal < 1.22) return;
-
-                    // Aşırı negatif değerli (kötü oranlı) tuzağı ele
-                    if (typeof c.edgePct === 'number' && c.edgePct < -10.5) return;
-
-                    // AYNI SONUÇLA / TERCİHLE OYNAMA KURALI:
-                    if (prevPicks.has(c.marketCode) || prevPicks.has(c.shortPick)) return;
-                    if (prevCats.has(c.category) && item.candidates.some(alt => MAIN_TABLE_CODES.has(String(alt.marketCode || '').toUpperCase()) && !prevCats.has(alt.category))) {
-                        return;
-                    }
-
-                    // SPESİFİK BAHİS MARKETİ AÇIK MI KONTROLÜ
-                    if (!this.isMarketOpenOnPlatforms(item.match, mCode)) return;
-
-                    // DERİN RİSK DENETİMİ
-                    if (typeof RiskEngine !== 'undefined' && typeof RiskEngine.evaluateMarketRisk === 'function' && item.result) {
-                        const mRisk = RiskEngine.evaluateMarketRisk(item.result, mCode);
-                        if (!mRisk.safe) return;
-                    }
-
-                    if (filterFn(c, item)) {
-                        candidates.push({ item, pick: c });
-                    }
+                validCands.push({
+                    ...c,
+                    title: c.marketTitle,
+                    shortPick: c.pickTitle,
+                    probability: c.simProbPct,
+                    simProb: c.simProbPct,
+                    confidenceScore: c.safetyScore,
+                    valueEdge: c.edgePct,
+                    sharpBadge: Array.from(new Set(badgeParts)).join(' · '),
+                    matchRating: `Sim xG: ${simModel.lh.toFixed(2)} - ${simModel.la.toFixed(2)} | İY xG: ${simModel.fhTotalXg.toFixed(2)} | En Olası: ${topScoresText} | Marj: %${simModel.overround1x2}`,
+                    playerRating: playerRatingText,
+                    newsSummary: newsSummaryText,
+                    siteReview,
+                    xgSim: `${simModel.lh.toFixed(2)} - ${simModel.la.toFixed(2)}`,
+                    topScoresText
                 });
             });
 
-            candidates.sort((a, b) => sortFn(a, b));
+            if (validCands.length === 0) return;
 
-            const selected = [];
-            const localKeys = new Set();
-            for (const cand of candidates) {
-                const key = getMatchKey(cand.item.match);
-                if (!localKeys.has(key)) {
-                    localKeys.add(key);
-                    selected.push(cand);
-                    if (selected.length >= count) break;
-                }
-            }
-            if (selected.length < count) return [];
+            validCands.sort((a, b) => (b.safetyScore - a.safetyScore) || (b.simProbPct - a.simProbPct));
+            const bestPick = validCands[0];
+            const mbsBonus = bestPick.mbs === 1 ? 11 : (bestPick.mbs === 2 ? 6 : 0);
+            const rankScore = bestPick.safetyScore * 1.15 + bestPick.simProbPct + mbsBonus;
 
-            // Seçilen maçları ve marketleri kaydet
-            selected.forEach(s => {
-                const key = getMatchKey(s.item.match);
-                usedMatchKeys.add(key);
-                matchUsageCount.set(key, (matchUsageCount.get(key) || 0) + 1);
-                if (!usedPicksByMatch.has(key)) usedPicksByMatch.set(key, new Set());
-                usedPicksByMatch.get(key).add(s.pick.marketCode);
-                usedPicksByMatch.get(key).add(s.pick.shortPick);
-
-                if (!usedCategoriesByMatch.has(key)) usedCategoriesByMatch.set(key, new Set());
-                usedCategoriesByMatch.get(key).add(s.pick.category);
+            qualifiedMatches.push({
+                match,
+                simModel,
+                bestPick,
+                altPicks: validCands.slice(1),
+                rankScore
             });
-            return selected;
-        };
-
-        // 2 maçlık (MBS <= 2) tercih eden yardımcı; yoksa 3 maçlık (MBS <= 3) veya 4 maçlık (MBS <= 4) üretir
-        const selectSmartCoupon = (fn2, fn3, sortFn, allowReuse = false) => {
-            const twoLeg = selectPicksForCoupon(fn2, sortFn, 2, allowReuse, 2);
-            if (twoLeg.length === 2) return twoLeg;
-            const threeLeg = selectPicksForCoupon(fn3 || fn2, sortFn, 3, allowReuse, 3);
-            if (threeLeg.length === 3) return threeLeg;
-            return selectPicksForCoupon(fn3 || fn2, sortFn, 4, allowReuse, 4);
-        };
-
-        // ============================================================
-        // 1. KUPON: 🛡️ MONTE CARLO ULTRA BANKO (2 Maç MBS<=2 öncelikli)
-        // ============================================================
-        let safePicks = selectSmartCoupon(
-            (c, item) => c.probability >= 70 && c.odd >= 1.22 && c.odd <= 1.65 && !isChaosLeague(item.match?.league),
-            (c, item) => c.probability >= 70 && c.odd >= 1.22 && c.odd <= 1.62 && !isChaosLeague(item.match?.league),
-            (a, b) => ((b.pick.qualityScore || b.pick.probability) + b.pick.probability * 1.4) - ((a.pick.qualityScore || a.pick.probability) + a.pick.probability * 1.4),
-            false
-        );
-
-        // ============================================================
-        // 2. KUPON: 🎯 DİXON-COLES İDEAL KONSENSÜS
-        // ============================================================
-        let editorPicks = selectSmartCoupon(
-            (c, item) => c.probability >= 66 && c.odd >= 1.24 && c.odd <= 1.85 && (typeof c.edgePct !== 'number' || c.edgePct >= -7.5),
-            (c, item) => c.probability >= 66 && c.odd >= 1.22 && c.odd <= 1.80 && (typeof c.edgePct !== 'number' || c.edgePct >= -7.5),
-            (a, b) => ((b.pick.qualityScore || 70) * 1.3 + b.pick.probability) - ((a.pick.qualityScore || 70) * 1.3 + a.pick.probability),
-            false
-        );
-
-        // ============================================================
-        // 3. KUPON: ⚽ KALİBRE GOL & KG SİMÜLASYON KUPONU
-        // ============================================================
-        const isValidGoalSimPick = (c, item) => {
-            const mc = String(c.marketCode || '').toUpperCase();
-            if (!['2.5UST', 'OVER25', 'OVER_25', '2.5ALT', 'UNDER25', 'UNDER_25', 'KG_VAR', 'BTTS_Y', 'KG_YOK', 'BTTS_N'].includes(mc)) return false;
-            const mod = item.simModel;
-            if (mod) {
-                if ((mc === 'KG_VAR' || mc === 'BTTS_Y') && (mod.lh < 1.0 || mod.la < 0.9)) return false;
-                if ((mc === '2.5ALT' || mc === 'UNDER25' || mc === 'UNDER_25' || mc === 'KG_YOK' || mc === 'BTTS_N') && (mod.totalXg > 2.38 || isChaosLeague(item.match?.league))) return false;
-            }
-            return c.probability >= 63 && c.odd >= 1.25 && c.odd <= 1.90;
-        };
-        let goalPicks = selectSmartCoupon(
-            isValidGoalSimPick,
-            isValidGoalSimPick,
-            (a, b) => ((b.pick.qualityScore || b.pick.probability) + b.pick.probability) - ((a.pick.qualityScore || a.pick.probability) + a.pick.probability),
-            false
-        );
-
-        // ============================================================
-        // 4. KUPON: 💎 POZİTİF DEĞER (VALUE EDGE) SİMÜLASYON KUPONU
-        // ============================================================
-        let valuePicks = selectSmartCoupon(
-            (c, item) => c.probability >= 55 && c.odd >= 1.35 && c.odd <= 2.20 && ((typeof c.edgePct === 'number' ? c.edgePct : (c.valueEdge || 0)) >= -3.5),
-            (c, item) => c.probability >= 55 && c.odd >= 1.35 && c.odd <= 2.20 && ((typeof c.edgePct === 'number' ? c.edgePct : (c.valueEdge || 0)) >= -3.5),
-            (a, b) => (((b.pick.edgePct ?? b.pick.valueEdge ?? 0) * 3.0) + (b.pick.qualityScore || 65)) - (((a.pick.edgePct ?? a.pick.valueEdge ?? 0) * 3.0) + (a.pick.qualityScore || 65)),
-            false
-        );
-
-        // ============================================================
-        // 5. KUPON: 👑 ELİT LİGLER & DÜŞÜK SAPMA KOMBİNESİ
-        // ============================================================
-        let starPicks = selectSmartCoupon(
-            (c, item) => {
-                const l = (item.match?.league || '').toLowerCase();
-                const isElite = /şampiyonlar|champions|avrupa|europa|konferans|conference|premier|la liga|serie a|bundesliga|ligue 1|süper lig/.test(l);
-                const lowVig = !item.simModel || item.simModel.overround1x2 <= 22.5;
-                return (isElite || lowVig) && c.probability >= 64 && c.odd >= 1.22 && c.odd <= 1.90;
-            },
-            (c, item) => c.probability >= 64 && c.odd >= 1.22 && c.odd <= 1.90,
-            (a, b) => ((b.pick.qualityScore || b.pick.probability) + b.pick.probability * 1.2) - ((a.pick.qualityScore || a.pick.probability) + a.pick.probability * 1.2),
-            false
-        );
-
-        // Ana tablo / gerçek oran modunda 5'li İY/MS tuzağı devre dışı (Nesine "+" çekmecesi çizilmediği ve <0.2% tutma ihtimali nedeniyle)
-        let htftPicks = [];
-
-        // ============================================================
-        // 🏆 ÖZEL KUPON: 🏆 UEFA & ŞAMPİYONLAR LİGİ ÖZEL KOMBİNESİ
-        // (Bültende UEFA Şampiyonlar Ligi, Avrupa Ligi, Konferans Ligi veya Uluslar Ligi maçları olduğunda otomatik devreye girer)
-        // ============================================================
-        const isUefaLeague = (l) => {
-            const str = (l || '').toLowerCase();
-            const isNonEuro = str.includes('asya') || str.includes('afc') || str.includes('caf') || str.includes('afrika') || str.includes('concacaf') || str.includes('amerika') || str.includes('championship');
-            return (
-                str.includes('uefa') ||
-                ((str.includes('şampiyonlar') || str.includes('champions')) && !isNonEuro) ||
-                str.includes('avrupa ligi') ||
-                str.includes('europa') ||
-                str.includes('konferans') ||
-                str.includes('conference') ||
-                str.includes('uluslar ligi') ||
-                str.includes('nations league')
-            ) && !str.includes('fiba') && !str.includes('basket') && !isNonEuro;
-        };
-
-        const uefaPool = pool.filter(item => isUefaLeague(item.match?.league));
-        let uefaPicks = [];
-
-        if (uefaPool.length >= 2) {
-            uefaPicks = selectSmartCoupon(
-                (c, item) => isUefaLeague(item.match?.league) && c.probability >= 64 && c.odd >= 1.22 && c.odd <= 2.15,
-                (c, item) => isUefaLeague(item.match?.league) && c.probability >= 62 && c.odd >= 1.22 && c.odd <= 2.25,
-                (a, b) => ((b.pick.qualityScore || b.pick.probability) + b.pick.probability * 1.4) - ((a.pick.qualityScore || a.pick.probability) + a.pick.probability * 1.4),
-                true
-            );
-        }
-
-        const isMbsValid = (picks) => {
-            if (!Array.isArray(picks) || picks.length === 0) return false;
-            const reqMbs = Math.max(...picks.map(p => Number(p.pick.mbs || p.item?.match?.mbs || 4)));
-            return picks.length >= reqMbs;
-        };
-
-        // ============================================================
-        // 🎯 KULLANICI KURALI: GARANTİN NEYSE O, MAKSİMUM 5 KUPON (+ UEFA GÜNLERİNDE 6 KUPON)
-        // Her gün zorla kupon yapılmaz. Sadece güven kriterlerini ve MBS kuralını
-        // tam olarak sağlayan kuponlar paketlenir.
-        // ============================================================
-        const qualifiedCoupons = [];
-
-        // 🏆 Bültende UEFA Maçları varsa en önde UEFA Özel Kuponu yer alır
-        if (isMbsValid(uefaPicks) && uefaPicks.length >= 2) {
-            const hasUCL = uefaPicks.some(p => {
-                const l = (p.item.match.league || '').toLowerCase();
-                return l.includes('şampiyonlar') || l.includes('champions');
-            });
-            const couponTitle = hasUCL ? '🏆 UEFA Şampiyonlar Ligi Özel Kombinesi' : '🏆 UEFA Avrupa & Konferans Ligi Özel Kombinesi';
-            const badgeTitle = hasUCL ? '🏆 DEVLER LİGİ · UEFA ÖZEL' : '🏆 UEFA ÖZEL · AVRUPA GECESİ';
-
-            qualifiedCoupons.push(this._formatCoupon({
-                id: 'coupon-uefa',
-                title: couponTitle,
-                subtitle: `Avrupa kupalarında haftanın en yüksek güvenli ${uefaPicks.length} maçı`,
-                badge: badgeTitle,
-                badgeType: 'special',
-                icon: '🏆',
-                themeColor: '#3B82F6',
-                accentBg: 'rgba(59, 130, 246, 0.15)',
-                picks: uefaPicks,
-                strategy: 'Şampiyonlar Ligi, Avrupa Ligi ve Konferans Ligi bültenlerindeki en formda takımlar ve en yüksek isabet ihtimalli Avrupa tahminleri.',
-                recommendedStake: 200
-            }));
-        }
-
-        if (isMbsValid(safePicks) && safePicks.length >= 2) {
-            qualifiedCoupons.push(this._formatCoupon({
-                id: 'coupon-safe',
-                title: '🛡️ Monte Carlo Ultra Banko',
-                subtitle: `Dixon-Coles & 20K simülasyon onaylı ${safePicks.length} banko seçim`,
-                badge: '🛡️ MONTE CARLO · ULTRA BANKO',
-                badgeType: 'success',
-                icon: '🛡️',
-                themeColor: '#10B981',
-                accentBg: 'rgba(16, 185, 129, 0.1)',
-                picks: safePicks,
-                strategy: '20.000 Monte Carlo denemesinde en yüksek ortak tutma oranına sahip, düşük marjlı ve MBS uyumlu banko kombin.',
-                recommendedStake: 200
-            }));
-        }
-
-        if (isMbsValid(editorPicks) && editorPicks.length >= 2) {
-            qualifiedCoupons.push(this._formatCoupon({
-                id: 'coupon-editor',
-                title: '🎯 Dixon-Coles İdeal Konsensüs',
-                subtitle: 'Kalibre xG modeli, düşük marj ve 4 platform uyumu',
-                badge: '🎯 DİXON-COLES · DENGELİ',
-                badgeType: 'primary',
-                icon: '🎯',
-                themeColor: '#7C3AED',
-                accentBg: 'rgba(124, 58, 237, 0.12)',
-                picks: editorPicks,
-                strategy: 'Piyasa marjından arındırılmış Dixon-Coles olasılıklarıyla oran/risk dengesi en yüksek seçimler.',
-                recommendedStake: 100
-            }));
-        }
-
-        // ⚡ İY / MS ÖZEL KUPONU (4-5 Maç Sistem veya Özel Kombine)
-        if (htftPicks && htftPicks.length >= 2) {
-            const isSystem = htftPicks.length >= 4;
-            qualifiedCoupons.push(this._formatCoupon({
-                id: 'coupon-htft',
-                title: isSystem ? `⚡ İY / MS ${htftPicks.length}'li Sistem Kuponu (Sistem 2-3-${htftPicks.length === 5 ? '4-5' : '4'})` : '⚡ İY / MS Özel Analiz Kuponu',
-                subtitle: isSystem 
-                    ? `${htftPicks.length} Maçlık İY/MS Sistem Kombinasyonu (Sistem ile 2 maçta bile kazanç garantili)` 
-                    : 'Yüksek model yüzdeli İY 0/MS 1, İY 1/MS 1 ve İY 0/MS 2',
-                badge: isSystem ? '⚡ İY / MS SİSTEM' : '⚡ İY / MS ÖZEL · YÜKSEK ÇARPAN',
-                badgeType: 'special',
-                icon: '⚡',
-                themeColor: '#8B5CF6',
-                accentBg: 'rgba(139, 92, 246, 0.14)',
-                picks: htftPicks,
-                strategy: 'İlk yarı ve ikinci yarı bağımsız Poisson olasılık modeliyle hesaplanan yüksek yüzdeli İY/MS tahminleri. Yüksek çarpanlı maçlar sistem formülüyle (Sistem 2-3-4-5) 2 maçta bile kâra geçmeyi garantiler.',
-                recommendedStake: isSystem ? 100 : 50
-            }));
-        }
-
-        if (isMbsValid(goalPicks) && goalPicks.length >= 2) {
-            qualifiedCoupons.push(this._formatCoupon({
-                id: 'coupon-goals',
-                title: '⚽ Kalibre Gol & KG Simülasyon Kuponu',
-                subtitle: 'λ gol beklentisi ve skor matrisiyle doğrulanmış gol/KG seçimleri',
-                badge: '⚽ SİMÜLASYON · GOL & KG',
-                badgeType: 'warning',
-                icon: '⚽',
-                themeColor: '#F59E0B',
-                accentBg: 'rgba(245, 158, 11, 0.1)',
-                picks: goalPicks,
-                strategy: 'Dixon-Coles gol matrisinden türetilen 2.5 Alt/Üst ve KG Var/Yok olasılıklarının piyasa oranlarıyla uyumlu seçimleri.',
-                recommendedStake: 100
-            }));
-        }
-
-        if (isMbsValid(valuePicks) && valuePicks.length >= 2) {
-            qualifiedCoupons.push(this._formatCoupon({
-                id: 'coupon-value',
-                title: '💎 Pozitif Değer (Value Edge) Simülasyon Kuponu',
-                subtitle: 'Dixon-Coles modelinin bülten oranından yüksek olasılık verdiği seçimler',
-                badge: '💎 VALUE EDGE · POZİTİF EV',
-                badgeType: 'info',
-                icon: '💎',
-                themeColor: '#00F0FF',
-                accentBg: 'rgba(0, 240, 255, 0.1)',
-                picks: valuePicks,
-                strategy: 'Çapraz piyasa simülasyonunun bülten oranına göre pozitif değer (edge) bulduğu %55+ olasılıklı seçimler.',
-                recommendedStake: 50
-            }));
-        }
-
-        if (isMbsValid(starPicks) && starPicks.length >= 2) {
-            qualifiedCoupons.push(this._formatCoupon({
-                id: 'coupon-star',
-                title: '👑 Elit Ligler & Düşük Sapma Kombinesi',
-                subtitle: 'Düşük bahisçi marjlı majör liglerden istikrarlı seçimler',
-                badge: '👑 DÜŞÜK MARJ · ELİT KOMBİNE',
-                badgeType: 'warning',
-                icon: '👑',
-                themeColor: '#EC4899',
-                accentBg: 'rgba(236, 72, 153, 0.12)',
-                picks: starPicks,
-                strategy: 'Bahisçi marjı düşük (%12 altı) ve RMSE sapması minimum elit lig maçlarından oluşturulmuştur.',
-                recommendedStake: 100
-            }));
-        }
-
-        // Tavan sınır: Hafta içi normalde 5 kupon; UEFA maçları varsa 6 kupon, Hafta sonu veya talep halinde 8 kupon
-        const isWeekend = (new Date().getDay() === 0 || new Date().getDay() === 6);
-        const parsedMax = parseInt(maxCoupons, 10);
-        const hasUefa = qualifiedCoupons.some(c => c.id === 'coupon-uefa' || (c.id && c.id.includes('uefa')));
-        const hasHtFt = qualifiedCoupons.some(c => c.id === 'coupon-htft' || (c.id && c.id.includes('htft')));
-        const defaultMax = isWeekend ? 8 : ((hasUefa || hasHtFt) ? 6 : 5);
-        const targetMax = (!isNaN(parsedMax) && parsedMax > 0) ? parsedMax : defaultMax;
-        let coupons = qualifiedCoupons.slice(0, targetMax);
-
-        if (targetMax >= 8 && coupons.length < 8 && (!timeSlot || timeSlot === 'all')) {
-            coupons = this.expandTo8Coupons(coupons, matches, todayStr);
-        }
-
-        // KULLANICI KURALI: Seans etiketleri ve saat aralıkları
-        coupons.forEach(c => {
-            const slot = (timeSlot && timeSlot !== 'all') ? timeSlot : this.getCouponTimeSlot(c);
-            c.timeSlot = slot;
-            if (slot === 'morning') {
-                c.sessionName = 'Sabah Seansı (00:00 - 12:00)';
-                c.sessionTimeRange = '00:00 - 12:00';
-            } else if (slot === 'noon') {
-                c.sessionName = 'Öğlen Seansı (12:00 - 18:00)';
-                c.sessionTimeRange = '12:00 - 18:00';
-            } else {
-                c.sessionName = 'Akşam Seansı (18:00 - 23:59)';
-                c.sessionTimeRange = '18:00 - 23:59';
-            }
         });
 
-        this.cachedCoupons = coupons;
-        this.lastGeneratedAt = new Date();
+        // En garantiden başlayarak sırala
+        qualifiedMatches.sort((a, b) => b.rankScore - a.rankScore);
+        if (qualifiedMatches.length === 0) return [];
 
-        // Kuponları bugünün tarihiyle localStorage'a kaydet (geçmiş günlerde kalıcı olsun)
-        try {
-            if (typeof localStorage !== 'undefined' && Array.isArray(coupons) && coupons.length > 0) {
-                localStorage.setItem('sportanaliz_coupons_by_date_' + todayStr, JSON.stringify(coupons));
+        const rawGroups = [];
+        const usedMatchKeys = new Set();
+        const getKey = (m) => String(m.iddaaCode || m.id || (m.homeTeam + '_' + m.awayTeam));
+        const toItem = (q) => ({ item: { match: q.match, simModel: q.simModel }, pick: q.bestPick });
+
+        // 1. Varsa çok yüksek ihtimalli (%75+, oran >= 1.36) MBS 1 Tek Maç Süper Garanti
+        const remaining = [];
+        qualifiedMatches.forEach(q => {
+            if (q.bestPick.mbs === 1 && q.bestPick.simProbPct >= 75 && q.bestPick.odd >= 1.36 && rawGroups.length < 2) {
+                const simSingle = SimRef.simulateCoupon([{
+                    id: q.match.iddaaCode,
+                    model: q.simModel,
+                    marketCode: q.bestPick.marketCode,
+                    odd: q.bestPick.odd,
+                    mbs: 1
+                }], { n: 20000 });
+                if (simSingle.mcWinProbPct >= 74) {
+                    usedMatchKeys.add(getKey(q.match));
+                    rawGroups.push({ type: 'single_mbs1', items: [toItem(q)], sim: simSingle });
+                    return;
+                }
             }
-        } catch (e) {}
+            remaining.push(q);
+        });
 
-        return coupons;
+        // 2. MBS <= 2 İkili Garanti Kuponları (Ana Omurga)
+        const mbs2Pool = remaining.filter(q => q.bestPick.mbs <= 2 && !usedMatchKeys.has(getKey(q.match)));
+        const leftoverMbs2 = [];
+        for (let i = 0; i + 1 < mbs2Pool.length && rawGroups.length < maxCouponsLimit; i += 2) {
+            const q1 = mbs2Pool[i];
+            const q2 = mbs2Pool[i + 1];
+            const legs = [q1, q2].map(q => ({
+                id: q.match.iddaaCode,
+                model: q.simModel,
+                marketCode: q.bestPick.marketCode,
+                odd: q.bestPick.odd,
+                mbs: q.bestPick.mbs
+            }));
+            const sim = SimRef.simulateCoupon(legs, { n: 20000 });
+            if (sim.mcWinProbPct >= 47 && sim.totalOdd >= 1.50) {
+                usedMatchKeys.add(getKey(q1.match));
+                usedMatchKeys.add(getKey(q2.match));
+                rawGroups.push({ type: 'double_mbs2', items: [toItem(q1), toItem(q2)], sim });
+            } else {
+                leftoverMbs2.push(q1, q2);
+            }
+        }
+        if (mbs2Pool.length % 2 === 1) {
+            const last = mbs2Pool[mbs2Pool.length - 1];
+            if (!usedMatchKeys.has(getKey(last.match))) leftoverMbs2.push(last);
+        }
+
+        // 3. Kalan MBS 3 (yüksek ihtimalli %73+) + eşleşmemiş MBS 2 maçlardan 3'lü Sağlam Garanti Kuponları
+        const mbs3Pool = [
+            ...leftoverMbs2,
+            ...remaining.filter(q => q.bestPick.mbs === 3 && !usedMatchKeys.has(getKey(q.match)))
+        ].sort((a, b) => b.rankScore - a.rankScore);
+
+        for (let i = 0; i + 2 < mbs3Pool.length && rawGroups.length < maxCouponsLimit; i += 3) {
+            const q1 = mbs3Pool[i], q2 = mbs3Pool[i + 1], q3 = mbs3Pool[i + 2];
+            const legs = [q1, q2, q3].map(q => ({
+                id: q.match.iddaaCode,
+                model: q.simModel,
+                marketCode: q.bestPick.marketCode,
+                odd: q.bestPick.odd,
+                mbs: q.bestPick.mbs
+            }));
+            const sim = SimRef.simulateCoupon(legs, { n: 20000 });
+            if (sim.mcWinProbPct >= 40 && sim.totalOdd >= 1.75) {
+                usedMatchKeys.add(getKey(q1.match));
+                usedMatchKeys.add(getKey(q2.match));
+                usedMatchKeys.add(getKey(q3.match));
+                rawGroups.push({ type: 'triple_mbs3', items: [toItem(q1), toItem(q2), toItem(q3)], sim });
+            }
+        }
+
+        // Monte Carlo tutma olasılığına göre en garantiden başa sırala ve formatla
+        rawGroups.sort((a, b) => (b.sim.mcWinProbPct - a.sim.mcWinProbPct));
+
+        const formattedCoupons = rawGroups.slice(0, maxCouponsLimit).map((grp, idx) => {
+            const cats = grp.items.map(it => it.pick.category);
+            const hasGoal = cats.every(c => c === 'gol');
+            const hasHalf = cats.some(c => c === 'ilkyari');
+            const hasSharp = grp.items.some(it => (it.pick.dropPct >= 4.0) || (it.pick.sharpEdgePct >= 1.5));
+
+            let title = `🛡️ #${idx + 1} En Garanti Çoklu Market Bankosu`;
+            let badge = '🛡️ EN GARANTİ · MONTE CARLO';
+            let icon = '🛡️';
+            let themeColor = '#10B981';
+
+            if (grp.type === 'single_mbs1') {
+                title = `👑 #${idx + 1} Tek Maç (MBS 1) Süper Garanti`;
+                badge = '👑 MBS 1 · TEK MAÇ GARANTİ';
+                icon = '👑';
+                themeColor = '#3B82F6';
+            } else if (hasSharp) {
+                title = `📉 #${idx + 1} Düşen Oran & Keskin Değer Kombinesi`;
+                badge = '📉 KESKİN ORAN · YÜKSEK İSABET';
+                icon = '📉';
+                themeColor = '#06B6D4';
+            } else if (hasGoal) {
+                title = `⚽ #${idx + 1} Alt/Üst & KG Garanti Kombinesi`;
+                badge = '⚽ GOL & KG · SİMÜLASYON';
+                icon = '⚽';
+                themeColor = '#F59E0B';
+            } else if (hasHalf) {
+                title = `⏱️ #${idx + 1} İlk Yarı & Korumalı Garanti Kuponu`;
+                badge = '⏱️ İLK YARI & ÇOKLU MARKET';
+                icon = '⏱️';
+                themeColor = '#8B5CF6';
+            } else if (idx > 0) {
+                title = `🎯 #${idx + 1} Dixon-Coles Garanti Kombinesi`;
+                badge = '🎯 DİXON-COLES · ÇOKLU MARKET';
+                icon = '🎯';
+                themeColor = '#7C3AED';
+            }
+
+            const marketSummary = Array.from(new Set(grp.items.map(it => it.pick.marketTitle))).join(' · ');
+            const formatted = this._formatCoupon({
+                id: `coupon-dyn-${idx + 1}`,
+                title,
+                subtitle: `${grp.items.length} Maç · Havuz: ${qualifiedMatches.length} Garanti Maç · ${marketSummary}`,
+                badge,
+                badgeType: 'success',
+                icon,
+                themeColor,
+                accentBg: 'rgba(16, 185, 129, 0.12)',
+                picks: grp.items,
+                strategy: `Günün ${qualifiedMatches.length} garanti maçı içinden yalnızca en yüksek simülasyon olasılıklı (${grp.sim.mcWinProbPct}% ortak tutma) ve MBS uyumlu marketler seçildi.`,
+                recommendedStake: idx < 2 ? 200 : 100
+            });
+
+            const slot = (timeSlot && timeSlot !== 'all') ? timeSlot : this.getCouponTimeSlot(formatted);
+            formatted.couponNumber = idx + 1;
+            formatted.timeSlot = slot;
+            formatted.sessionName = slot === 'morning' ? 'Sabah Seansı (00:00 - 12:00)' : (slot === 'noon' ? 'Öğlen Seansı (12:00 - 18:00)' : 'Akşam Seansı (18:00 - 23:59)');
+            formatted.sessionTimeRange = slot === 'morning' ? '00:00 - 12:00' : (slot === 'noon' ? '12:00 - 18:00' : '18:00 - 23:59');
+            formatted.guaranteePoolSize = qualifiedMatches.length;
+            return formatted;
+        });
+
+        return formattedCoupons;
     },
 
     /**
@@ -749,25 +676,10 @@ const CouponEngine = {
      * Tüm seanslar boyunca aynı maç en fazla 2 kuponda yer alabilir (2. kullanımda %100 farklı bahis pazarı zorunludur).
      */
     generateSessionCoupons(matches = [], forceNew = false) {
-        const sharedTracker = {
-            matchUsageCount: new Map(),
-            usedPicksByMatch: new Map(),
-            usedCategoriesByMatch: new Map()
-        };
-
-        // 1. Sabah Seansı (00:00 - 12:00)
-        const morning = this.generateDailyCoupons(matches, forceNew, 5, 'morning', sharedTracker);
-
-        // 2. Öğlen Seansı (12:00 - 18:00)
-        const noon = this.generateDailyCoupons(matches, forceNew, 5, 'noon', sharedTracker);
-
-        // 3. Akşam Seansı (18:00 - 23:59)
-        const evening = this.generateDailyCoupons(matches, forceNew, 5, 'evening', sharedTracker);
-
-        const all = [...morning, ...noon, ...evening];
-        all.forEach((c, idx) => {
-            c.couponNumber = idx + 1;
-        });
+        const all = this.generateDynamicGuaranteeCoupons(matches, { timeSlot: 'all', maxCoupons: 15 });
+        const morning = all.filter(c => c.timeSlot === 'morning');
+        const noon = all.filter(c => c.timeSlot === 'noon');
+        const evening = all.filter(c => c.timeSlot === 'evening');
 
         return {
             morning,
@@ -1531,9 +1443,13 @@ const CouponEngine = {
                 odd: Number(odd).toFixed(2),
                 rawOdd: odd,
                 probability: cand.probability,
-                simProb: cand.simProb ?? cand.probability,
+                simProb: cand.simProbPct ?? (cand.simProb != null && cand.simProb <= 1 ? +(cand.simProb * 100).toFixed(1) : cand.simProb) ?? cand.probability,
                 fairOdd: cand.fairOdd ?? +(100 / Math.max(cand.probability || 50, 10)).toFixed(2),
                 edgePct: cand.edgePct ?? cand.valueEdge ?? 0,
+                safetyScore: cand.safetyScore ?? cand.qualityScore ?? cand.confidenceScore ?? 70,
+                dropPct: cand.dropPct ?? null,
+                sharpEdgePct: cand.sharpEdgePct ?? null,
+                sharpBadge: cand.sharpBadge || '',
                 mbs: cand.mbs || Number(m.odds?.marketMbs?.[cand.marketCode] || m.odds?.mbs || m.mbs || 3),
                 xgSim: cand.xgSim || '',
                 topScoresText: cand.topScoresText || '',
@@ -1543,8 +1459,9 @@ const CouponEngine = {
                 reason,
                 matchRating: cand.matchRating || '',
                 playerRating: cand.playerRating || '',
+                newsSummary: cand.newsSummary || '',
                 siteReview: cand.siteReview || '',
-                analysisDetail: cand.analysisDetail || `${cand.matchRating ? '📊 ' + cand.matchRating + ' | ' : ''}${cand.playerRating ? '🏃 ' + cand.playerRating + ' | ' : ''}${cand.siteReview ? '✍️ ' + cand.siteReview : ''}`.trim(),
+                analysisDetail: cand.analysisDetail || `${cand.matchRating ? '📊 ' + cand.matchRating + ' | ' : ''}${cand.playerRating ? '🏃 ' + cand.playerRating + ' | ' : ''}${cand.newsSummary ? '📰 ' + cand.newsSummary + ' | ' : ''}${cand.siteReview ? '✍️ ' + cand.siteReview : ''}`.trim(),
                 nesineBettingOpen: true,
                 bilyonerBettingOpen: true,
                 bettingStatus: 'OPEN',

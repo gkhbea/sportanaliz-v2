@@ -1200,6 +1200,26 @@ async function runAutonomousSportsIntelAgent() {
             });
         }
 
+        // 3. Gerçek sakatlık / yorgunluk / kadro istihbarat özeti (match_player_intel_today.json)
+        try {
+            const pIntelPath = path.join(DATA_CACHE_DIR, 'match_player_intel_today.json');
+            if (fs.existsSync(pIntelPath)) {
+                const pData = JSON.parse(fs.readFileSync(pIntelPath, 'utf8'));
+                const codes = Object.keys(pData.newsByCode || {});
+                let injuryAlerts = 0;
+                codes.forEach(cd => {
+                    const nw = pData.newsByCode[cd];
+                    if ((nw?.homeNews?.injuryCount || 0) > 0 || (nw?.awayNews?.injuryCount || 0) > 0) injuryAlerts++;
+                });
+                newUpdates.push({
+                    type: 'player_intel',
+                    timestamp: new Date().toISOString(),
+                    message: `Oyuncu & Sakatlık Taraması: ${codes.length} maç tarandı, ${injuryAlerts} maçta eksik/sakatlık haberi işlendi.`,
+                    level: injuryAlerts > 0 ? 'warning' : 'info'
+                });
+            }
+        } catch (e) {}
+
         // Intel cache'i güncelle (sadece son 50 güncellemeyi tut)
         const allUpdates = [...newUpdates, ...(intel.updates || [])].slice(0, 50);
         saveIntelCache({ updates: allUpdates, lastUpdated: new Date().toISOString() });
@@ -1219,6 +1239,19 @@ app.get('/api/proxy/match-intel', (req, res) => {
         res.json(intel);
     } catch (e) {
         res.json({ updates: [], lastUpdated: null });
+    }
+});
+
+// ---- Oyuncu, Sakatlık, Fiziksel Yorgunluk & Haber İstihbaratı Endpoint ----
+app.get('/api/proxy/player-intel', (req, res) => {
+    try {
+        const pIntelPath = path.join(DATA_CACHE_DIR, 'match_player_intel_today.json');
+        if (fs.existsSync(pIntelPath)) {
+            return res.json(JSON.parse(fs.readFileSync(pIntelPath, 'utf8')));
+        }
+        res.json({ updatedAt: null, fatigueTeams: 0, espnTeams: 0, newsAnalyzedCount: 0, newsByCode: {}, byCode: {} });
+    } catch (e) {
+        res.json({ error: e.message, newsByCode: {}, byCode: {} });
     }
 });
 

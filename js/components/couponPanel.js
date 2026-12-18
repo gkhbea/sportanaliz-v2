@@ -1713,10 +1713,11 @@ const CouponPanel = {
                         </span>
                         ${mackolikLink}
                     </div>
-                    ${(matchItem.simProb != null || matchItem.xgSim) ? `
+                    ${(matchItem.simProb != null || matchItem.xgSim || matchItem.sharpBadge) ? `
                         <div style="font-size:0.72rem;color:#67E8F9;margin-top:5px;background:rgba(6,182,212,0.1);border:1px solid rgba(6,182,212,0.28);padding:3px 8px;border-radius:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                             <span>🎲 <b>Sim:</b> %${matchItem.simProb ?? matchItem.probability ?? '-'} · <b>Adil Oran:</b> ${matchItem.fairOdd ?? '-'} · <b>MBS ${matchItem.mbs || 3}</b></span>
                             ${matchItem.topScoresText ? `<span style="color:#A5F3FC;">| 🎯 Skorlar: ${matchItem.topScoresText}</span>` : ''}
+                            ${matchItem.sharpBadge ? `<span style="color:#10B981;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.35);padding:1px 6px;border-radius:4px;font-weight:700;">${matchItem.sharpBadge}</span>` : ''}
                         </div>
                     ` : ''}
                     ${matchRating ? `
@@ -1726,7 +1727,12 @@ const CouponPanel = {
                     ` : ''}
                     ${playerRating ? `
                         <div style="font-size:0.72rem;color:#c084fc;margin-top:3px;background:rgba(192,132,252,0.08);border:1px solid rgba(192,132,252,0.22);padding:3px 8px;border-radius:6px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-                            <span style="font-weight:800;color:#a855f7;">🏃 Kadro &amp; Oyuncu:</span> <span>${playerRating}</span>
+                            <span style="font-weight:800;color:#a855f7;">🏃 Oyuncu &amp; Fiziksel Durum:</span> <span>${playerRating}</span>
+                        </div>
+                    ` : ''}
+                    ${matchItem.newsSummary ? `
+                        <div style="font-size:0.72rem;color:#fda4af;margin-top:3px;background:rgba(244,63,94,0.08);border:1px solid rgba(244,63,94,0.22);padding:3px 8px;border-radius:6px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                            <span style="font-weight:800;color:#fb7185;">📰 Sakatlık &amp; Haberler:</span> <span>${matchItem.newsSummary}</span>
                         </div>
                     ` : ''}
                     ${siteReview ? `

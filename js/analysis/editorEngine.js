@@ -276,6 +276,8 @@ const EditorEngine = {
                 edgePct: simEval ? simEval.edgePct : valueEdge,
                 evPct: simEval ? simEval.evPct : +(((calibratedProb / 100) * validOdd - 1) * 100).toFixed(1),
                 qualityScore: simEval ? simEval.qualityScore : confidenceScore,
+                safetyScore: simEval ? simEval.safetyScore : confidenceScore,
+                drawProtected: simEval ? !!simEval.drawProtected : false,
                 mbs: simEval ? simEval.mbs : Number(match?.odds?.marketMbs?.[normCode] || match?.odds?.mbs || match?.mbs || 3),
                 odd: validOdd,
                 impliedProbability: impliedProb,
@@ -294,13 +296,17 @@ const EditorEngine = {
         // Çifte Şans
         if (mr.home && mr.draw) {
             const cs1xProb = Math.min(96, mr.home + mr.draw);
-            const cs1xOdd = odds.cs1X > 1 ? odds.cs1X : (odds.home ? +(1 / (1 / odds.home + 1 / (odds.draw || 3.2))).toFixed(2) : (globalThis.__REQUIRE_REAL_ODDS ? 0 : 1.25));
-            addCandidate('CS1X', 'Çifte Şans 1-X', `${analysis.homeTeam} Yenilmez`, cs1xProb, cs1xOdd ? Math.max(1.12, cs1xOdd) : 0, 'guvenli');
+            const cs1xOdd = odds.cs1X > 1 ? odds.cs1X : (globalThis.__REQUIRE_REAL_ODDS ? 0 : (odds.home ? +(1 / (1 / odds.home + 1 / (odds.draw || 3.2))).toFixed(2) : 1.25));
+            if (cs1xOdd > 1.05) addCandidate('CS1X', 'Çifte Şans 1-X', `${analysis.homeTeam} Yenilmez`, cs1xProb, cs1xOdd, 'guvenli');
         }
         if (mr.away && mr.draw) {
             const csx2Prob = Math.min(96, mr.away + mr.draw);
-            const csx2Odd = odds.csX2 > 1 ? odds.csX2 : (odds.away ? +(1 / (1 / odds.away + 1 / (odds.draw || 3.2))).toFixed(2) : (globalThis.__REQUIRE_REAL_ODDS ? 0 : 1.35));
-            addCandidate('CSX2', 'Çifte Şans X-2', `${analysis.awayTeam} Yenilmez`, csx2Prob, csx2Odd ? Math.max(1.12, csx2Odd) : 0, 'guvenli');
+            const csx2Odd = odds.csX2 > 1 ? odds.csX2 : (globalThis.__REQUIRE_REAL_ODDS ? 0 : (odds.away ? +(1 / (1 / odds.away + 1 / (odds.draw || 3.2))).toFixed(2) : 1.35));
+            if (csx2Odd > 1.05) addCandidate('CSX2', 'Çifte Şans X-2', `${analysis.awayTeam} Yenilmez`, csx2Prob, csx2Odd, 'guvenli');
+        }
+        if (mr.home && mr.away && odds.cs12 > 1.05) {
+            const cs12Prob = Math.min(94, mr.home + mr.away);
+            addCandidate('CS12', 'Çifte Şans 1-2', 'Beraberlik Olmaz (1-2)', cs12Prob, odds.cs12, 'guvenli');
         }
 
         // Toplam beklenen gol (xG) ve oran göstergeleri
@@ -360,23 +366,37 @@ const EditorEngine = {
             }
         }
 
-        // ---- İlk Yarı (İY) Marketleri ----
-        if (fhou[0.5]) {
+        // ---- İlk Yarı (İY) Marketleri (Yalnızca gerçek Nesine oranlarıyla) ----
+        if (odds.firstHalfUnder15 > 1.05 && fhou[1.5]) {
+            addCandidate('IY1.5ALT', '1. Yarı 1.5 Gol Alt', 'İY 1.5 ALT', fhou[1.5].under, odds.firstHalfUnder15, 'ilkyari');
+        }
+        if (odds.firstHalfOver15 > 1.05 && fhou[1.5]) {
+            addCandidate('IY1.5UST', '1. Yarı 1.5 Gol Üst', 'İY 1.5 ÜST', fhou[1.5].over, odds.firstHalfOver15, 'ilkyari');
+        }
+        if (odds.firstHalfHome > 1.05 && fhmr.home) {
+            addCandidate('IY1', '1. Yarı Sonucu 1', `İY ${analysis.homeTeam} Kazanır`, fhmr.home, odds.firstHalfHome, 'ilkyari');
+        }
+        if (odds.firstHalfDraw > 1.05 && fhmr.draw) {
+            addCandidate('IYX', '1. Yarı Sonucu X', 'İY Beraberlik', fhmr.draw, odds.firstHalfDraw, 'ilkyari');
+        }
+        if (odds.firstHalfAway > 1.05 && fhmr.away) {
+            addCandidate('IY2', '1. Yarı Sonucu 2', `İY ${analysis.awayTeam} Kazanır`, fhmr.away, odds.firstHalfAway, 'ilkyari');
+        }
+        if (odds.firstHalfCs1X > 1.05 && (fhmr.home || simModel?.probs?.IYCS1X)) {
+            const p1x = simModel?.probs?.IYCS1X ? simModel.probs.IYCS1X * 100 : (fhmr.home + fhmr.draw);
+            addCandidate('IYCS1X', '1. Yarı Çifte Şans 1-X', `İY ${analysis.homeTeam} Yenilmez`, p1x, odds.firstHalfCs1X, 'ilkyari');
+        }
+        if (odds.firstHalfCsX2 > 1.05 && (fhmr.away || simModel?.probs?.IYCSX2)) {
+            const px2 = simModel?.probs?.IYCSX2 ? simModel.probs.IYCSX2 * 100 : (fhmr.away + fhmr.draw);
+            addCandidate('IYCSX2', '1. Yarı Çifte Şans X-2', `İY ${analysis.awayTeam} Yenilmez`, px2, odds.firstHalfCsX2, 'ilkyari');
+        }
+        if (odds.firstHalfCs12 > 1.05 && (fhmr.home || simModel?.probs?.IYCS12)) {
+            const p12 = simModel?.probs?.IYCS12 ? simModel.probs.IYCS12 * 100 : (fhmr.home + fhmr.away);
+            addCandidate('IYCS12', '1. Yarı Çifte Şans 1-2', 'İY 1-2 (Beraberlik Yok)', p12, odds.firstHalfCs12, 'ilkyari');
+        }
+        if (!globalThis.__REQUIRE_REAL_ODDS && fhou[0.5]) {
             const iy05Odd = +(100 / Math.max(fhou[0.5].over, 15)).toFixed(2);
             addCandidate('IY0.5UST', 'İlk Yarı 0.5 Üst', 'İY 0.5 ÜST', fhou[0.5].over, Math.min(1.55, Math.max(1.22, iy05Odd)), 'ilkyari');
-        }
-        if (fhou[1.5]) {
-            const iy15AltOdd = +(100 / Math.max(fhou[1.5].under, 20)).toFixed(2);
-            addCandidate('IY1.5ALT', 'İlk Yarı 1.5 Alt', 'İY 1.5 ALT', fhou[1.5].under, Math.min(1.65, Math.max(1.25, iy15AltOdd)), 'ilkyari');
-        }
-        if (fhmr.home && fhmr.home >= 38) {
-            addCandidate('IY1', 'İlk Yarı 1', `İY ${analysis.homeTeam}`, fhmr.home, odds.firstHalfHome || 2.15, 'ilkyari');
-        }
-        if (fhmr.draw && fhmr.draw >= 40) {
-            addCandidate('IYX', 'İlk Yarı X', 'İY Beraberlik', fhmr.draw, odds.firstHalfDraw || 2.05, 'ilkyari');
-        }
-        if (fhmr.away && fhmr.away >= 38) {
-            addCandidate('IY2', 'İlk Yarı 2', `İY ${analysis.awayTeam}`, fhmr.away, odds.firstHalfAway || 2.45, 'ilkyari');
         }
 
         // ---- İlk Yarı / Maç Sonu (İY/MS) Marketleri (Kullanıcı Talebi: İY 0/MS 1, İY 0/MS 2, İY 1/MS 2 Sürpriz) ----

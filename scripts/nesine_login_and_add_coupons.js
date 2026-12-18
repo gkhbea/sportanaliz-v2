@@ -331,8 +331,12 @@ app.whenReady().then(async () => {
     // Kuponları sırayla ekle ve kaydet
     for (let i = 0; i < couponsToProcess.length; i++) {
         const coupon = couponsToProcess[i];
+        const runTag = String(process.env.NESINE_RUN_TAG || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 2);
         const couponNumber = coupon.couponNumber || (i + 1);
-        const nesineCouponName = coupon.name || `${todayFormatted} - ${couponNumber}`;
+        const baseCouponName = coupon.name || `${todayFormatted} - ${couponNumber}`;
+        const nesineCouponName = runTag
+            ? `${todayFormatted} - ${runTag}${couponNumber}`.slice(0, 20)
+            : baseCouponName;
         const picks = coupon.picks || [];
 
         console.log(`\n-------------------------------------------------------------------`);
@@ -403,12 +407,85 @@ app.whenReady().then(async () => {
 
                     const selectedPicks = [];
 
-                    // 2. Kupon maçlarını ekle (ASLA CANLI MAÇ SEÇME, BİREBİR VE ACELE ETMEDEN BUL)
-                    if (couponPicks && couponPicks.length > 0) {
-                        for (const pick of couponPicks) {
+                    const MARKET_VIEW_MAP = {
+                        'MS1': { view: 0, testIds: ['odd_Maç Sonucu_1'] },
+                        'MS_1': { view: 0, testIds: ['odd_Maç Sonucu_1'] },
+                        'MSX': { view: 0, testIds: ['odd_Maç Sonucu_X'] },
+                        'MS_X': { view: 0, testIds: ['odd_Maç Sonucu_X'] },
+                        'MS2': { view: 0, testIds: ['odd_Maç Sonucu_2'] },
+                        'MS_2': { view: 0, testIds: ['odd_Maç Sonucu_2'] },
+                        '2.5ALT': { view: 0, testIds: ['odd_2,5 Gol_Alt', 'odd_2,5 Alt/Üst_Alt'] },
+                        'UNDER25': { view: 0, testIds: ['odd_2,5 Gol_Alt', 'odd_2,5 Alt/Üst_Alt'] },
+                        '2.5UST': { view: 0, testIds: ['odd_2,5 Gol_Üst', 'odd_2,5 Alt/Üst_Üst'] },
+                        'OVER25': { view: 0, testIds: ['odd_2,5 Gol_Üst', 'odd_2,5 Alt/Üst_Üst'] },
+                        'OVER_25': { view: 0, testIds: ['odd_2,5 Gol_Üst', 'odd_2,5 Alt/Üst_Üst'] },
+                        'HMS1': { view: 0, testIds: ['odd_Handikaplı Maç Sonucu_1'] },
+                        'HMSX': { view: 0, testIds: ['odd_Handikaplı Maç Sonucu_X'] },
+                        'HMS2': { view: 0, testIds: ['odd_Handikaplı Maç Sonucu_2'] },
+                        'CS1X': { view: 0, testIds: ['odd_Çifte Şans_1-X'] },
+                        'DC_1X': { view: 0, testIds: ['odd_Çifte Şans_1-X'] },
+                        'CS12': { view: 0, testIds: ['odd_Çifte Şans_1-2'] },
+                        'DC_12': { view: 0, testIds: ['odd_Çifte Şans_1-2'] },
+                        'CSX2': { view: 0, testIds: ['odd_Çifte Şans_X-2'] },
+                        'DC_X2': { view: 0, testIds: ['odd_Çifte Şans_X-2'] },
+                        'KG_VAR': { view: 0, testIds: ['odd_Karş. Gol_Var'] },
+                        'BTTS_Y': { view: 0, testIds: ['odd_Karş. Gol_Var'] },
+                        'KG_YOK': { view: 0, testIds: ['odd_Karş. Gol_Yok'] },
+                        'BTTS_N': { view: 0, testIds: ['odd_Karş. Gol_Yok'] },
+                        'IY1.5ALT': { view: 1, testIds: ['odd_1.Y 1,5 Gol_Alt', 'odd_1. Yarı 1,5 Gol_Alt'] },
+                        'IY1.5UST': { view: 1, testIds: ['odd_1.Y 1,5 Gol_Üst', 'odd_1. Yarı 1,5 Gol_Üst'] },
+                        'IY1': { view: 3, testIds: ['odd_1.Y Sonucu_1', 'odd_1. Yarı Sonucu_1'] },
+                        'IYX': { view: 3, testIds: ['odd_1.Y Sonucu_X', 'odd_1. Yarı Sonucu_X'] },
+                        'IY2': { view: 3, testIds: ['odd_1.Y Sonucu_2', 'odd_1. Yarı Sonucu_2'] },
+                        'IYCS1X': { view: 3, testIds: ['odd_1.Y Çifte Şans_1-X'] },
+                        'IYCS12': { view: 3, testIds: ['odd_1.Y Çifte Şans_1-2'] },
+                        'IYCSX2': { view: 3, testIds: ['odd_1.Y Çifte Şans_X-2'] }
+                    };
+
+                    if (typeof window.__saCurrentBtView !== 'number') window.__saCurrentBtView = 0;
+
+                    const ensureBahisTuruView = async (targetViewIdx) => {
+                        if (window.__saCurrentBtView === targetViewIdx) return true;
+                        const btns = Array.from(document.querySelectorAll('[data-test-id="d-filter-option-btn"], [data-testid="d-filter-option-btn"]'));
+                        const btBtn = btns.find(e => /Bahis|Maç Sonucu\\s*-|Toplam Gol\\s*-|İlk Yarı Sonucu\\s*-/i.test(e.innerText || ''));
+                        if (!btBtn) return false;
+                        const wrap = btBtn.parentElement;
+                        btBtn.click();
+                        await new Promise(r => setTimeout(r, 600));
+                        let lis = Array.from(wrap.querySelectorAll('li')).filter(li => li.offsetParent !== null);
+                        if (lis.length === 0) {
+                            btBtn.click();
+                            await new Promise(r => setTimeout(r, 600));
+                            lis = Array.from(wrap.querySelectorAll('li')).filter(li => li.offsetParent !== null);
+                        }
+                        const targetLi = lis[targetViewIdx];
+                        if (targetLi) {
+                            (targetLi.querySelector('button, label, a, span') || targetLi).click();
+                            window.__saCurrentBtView = targetViewIdx;
+                            await new Promise(r => setTimeout(r, 1100));
+                            return true;
+                        }
+                        try { document.body.click(); } catch (e) {}
+                        return false;
+                    };
+
+                    // 2. Kupon maçlarını ekle (Bahis Türü görünümüne göre grupla, gereksiz geçişi önle)
+                    const orderedPicks = (couponPicks || []).slice().sort((a, b) => {
+                        const va = (MARKET_VIEW_MAP[String(a.marketCode || '').toUpperCase()] || { view: 0 }).view;
+                        const vb = (MARKET_VIEW_MAP[String(b.marketCode || '').toUpperCase()] || { view: 0 }).view;
+                        return va - vb;
+                    });
+
+                    if (orderedPicks.length > 0) {
+                        for (const pick of orderedPicks) {
                             let added = false;
                             const matchCode = pick.iddaaCode;
-                            const targetOddNum = parseFloat(pick.odd || 0);
+                            const mCode = String(pick.marketCode || '').toUpperCase();
+                            const spec = MARKET_VIEW_MAP[mCode] || null;
+
+                            if (spec && typeof spec.view === 'number') {
+                                await ensureBahisTuruView(spec.view);
+                            }
 
                             // Her maçı bulmak için sayfayı yukarıdan aşağıya sakin şekilde tara
                             window.scrollTo(0, 0);
@@ -441,146 +518,43 @@ app.whenReady().then(async () => {
                             const rawMbsVal = mbsEl ? parseInt(mbsEl.getAttribute('data-test-mbs-value') || mbsEl.innerText.trim(), 10) : 4;
                             const liveMbs = (rawMbsVal >= 1 && rawMbsVal <= 4) ? rawMbsVal : 4;
 
-                            // Maç satırını ekrana ortala ve bekle (acele etme)
+                            // Maç satırını ekrana ortala ve bekle
                             matchRow.scrollIntoView({ block: 'center' });
-                            await new Promise(r => setTimeout(r, 700));
+                            await new Promise(r => setTimeout(r, 650));
 
-                            // 1. Nesine Resmi Market Seçici (ASLA yanlış kolona / Hnd. MS veya KG ye kayma yapmaz!)
-                            const mCode = String(pick.marketCode || '').toUpperCase();
-                            const mainTestIdMap = {
-                                'MS1': 'odd_Maç Sonucu_1', 'MS_1': 'odd_Maç Sonucu_1',
-                                'MSX': 'odd_Maç Sonucu_X', 'MS_X': 'odd_Maç Sonucu_X',
-                                'MS2': 'odd_Maç Sonucu_2', 'MS_2': 'odd_Maç Sonucu_2',
-                                '2.5ALT': 'odd_2,5 Gol_Alt', 'UNDER25': 'odd_2,5 Gol_Alt',
-                                '2.5UST': 'odd_2,5 Gol_Üst', 'OVER25': 'odd_2,5 Gol_Üst', 'OVER_25': 'odd_2,5 Gol_Üst',
-                                'HMS1': 'odd_Handikaplı Maç Sonucu_1', 'HND1': 'odd_Handikaplı Maç Sonucu_1',
-                                'HMSX': 'odd_Handikaplı Maç Sonucu_X', 'HNDX': 'odd_Handikaplı Maç Sonucu_X',
-                                'HMS2': 'odd_Handikaplı Maç Sonucu_2', 'HND2': 'odd_Handikaplı Maç Sonucu_2',
-                                'CS1X': 'odd_Çifte Şans_1-X', 'DC_1X': 'odd_Çifte Şans_1-X',
-                                'CS12': 'odd_Çifte Şans_1-2', 'DC_12': 'odd_Çifte Şans_1-2',
-                                'CSX2': 'odd_Çifte Şans_X-2', 'DC_X2': 'odd_Çifte Şans_X-2',
-                                'KG_VAR': 'odd_Karş. Gol_Var', 'BTTS_Y': 'odd_Karş. Gol_Var',
-                                'KG_YOK': 'odd_Karş. Gol_Yok', 'BTTS_N': 'odd_Karş. Gol_Yok'
-                            };
-                            
                             let targetBtn = null;
                             const isNumericOddBtn = (el) => el && /^\\d+\\.\\d{2}$/.test((el.innerText || '').trim());
-                            const exactTestId = mainTestIdMap[mCode];
-                            if (exactTestId) {
-                                const el = matchRow.querySelector('button[data-testid="' + exactTestId + '"]') ||
-                                           matchRow.querySelector('button[data-test-id="' + exactTestId + '"]');
-                                if (isNumericOddBtn(el)) targetBtn = el;
-                            } else {
-                                // Ana tabloda olmayan ek marketler (1.5 ÜST, 3.5 ALT, İY 0.5 ÜST, İY/MS) için + panelini aç
+                            if (spec && Array.isArray(spec.testIds)) {
+                                for (const tid of spec.testIds) {
+                                    const el = matchRow.querySelector('button[data-testid="' + tid + '"]') ||
+                                               matchRow.querySelector('button[data-test-id="' + tid + '"]');
+                                    if (isNumericOddBtn(el)) {
+                                        targetBtn = el;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!targetBtn && (!spec || spec.view === 0)) {
+                                // Ana tabloda olmayan ek marketler için + panelini aç (yedek)
                                 const moreTrigger = matchRow.querySelector('[data-test-id="' + matchCode + '_m"] button, [data-test-id="' + matchCode + '_m"] a, [data-test-id="' + matchCode + '_m"]');
                                 if (moreTrigger) {
                                     const beforeDrawerBtns = new Set(Array.from(document.querySelectorAll('button[data-testid^="odd_"]')));
                                     try { moreTrigger.click(); } catch (e) {}
-                                    // Panel verisi API'den gelip çizilene kadar bekle (en fazla 10 sn)
                                     let newDrawerBtns = [];
-                                    for (let w = 0; w < 50; w++) {
+                                    for (let w = 0; w < 30; w++) {
                                         await new Promise(r => setTimeout(r, 200));
-                                        newDrawerBtns = Array.from(document.querySelectorAll('button[data-testid^="odd_"]')).filter(b => !beforeDrawerBtns.has(b) && isNumericOddBtn(b) && !/^odd_(Maç Sonucu|2,5 Gol|Handikaplı Maç Sonucu|Çifte Şans|Karş\. Gol)_/.test(b.getAttribute('data-testid') || ''));
+                                        newDrawerBtns = Array.from(document.querySelectorAll('button[data-testid^="odd_"]')).filter(b => !beforeDrawerBtns.has(b) && isNumericOddBtn(b));
                                         if (newDrawerBtns.length > 0) break;
                                     }
                                     const drawerSearchList = newDrawerBtns.length > 0 ? newDrawerBtns : Array.from(document.querySelectorAll('button[data-testid^="odd_"]')).filter(b => !matchRow.contains(b) && isNumericOddBtn(b));
-
-                                    const drawerTestIds = ({
-                                        '1.5UST': ['odd_1,5 Gol_Üst', 'odd_1,5 Alt/Üst_Üst', 'odd_Toplam Gol 1,5_Üst', 'odd_1.5 Gol Alt/Üst_Üst'],
-                                        'OVER_15': ['odd_1,5 Gol_Üst', 'odd_1,5 Alt/Üst_Üst', 'odd_Toplam Gol 1,5_Üst'],
-                                        '1.5ALT': ['odd_1,5 Gol_Alt', 'odd_1,5 Alt/Üst_Alt', 'odd_Toplam Gol 1,5_Alt'],
-                                        '3.5ALT': ['odd_3,5 Gol_Alt', 'odd_3,5 Alt/Üst_Alt', 'odd_Toplam Gol 3,5_Alt'],
-                                        '3.5UST': ['odd_3,5 Gol_Üst', 'odd_3,5 Alt/Üst_Üst', 'odd_Toplam Gol 3,5_Üst'],
-                                        'IY0.5UST': ['odd_1. Yarı 0,5 Gol_Üst', 'odd_İlk Yarı 0,5 Gol_Üst', 'odd_1.Y. 0,5 Gol_Üst'],
-                                        'HT_05_OVER': ['odd_1. Yarı 0,5 Gol_Üst', 'odd_İlk Yarı 0,5 Gol_Üst', 'odd_1.Y. 0,5 Gol_Üst'],
-                                        'IY1': ['odd_1. Yarı Sonucu_1', 'odd_İlk Yarı Sonucu_1'],
-                                        'IYX': ['odd_1. Yarı Sonucu_X', 'odd_İlk Yarı Sonucu_X'],
-                                        'IY2': ['odd_1. Yarı Sonucu_2', 'odd_İlk Yarı Sonucu_2'],
-                                        'HT1_FT1': ['odd_İlk Yarı / Maç Sonucu_1/1', 'odd_İY / MS_1/1'],
-                                        'HTX_FT1': ['odd_İlk Yarı / Maç Sonucu_X/1', 'odd_İY / MS_X/1'],
-                                        'HTX_FT2': ['odd_İlk Yarı / Maç Sonucu_X/2', 'odd_İY / MS_X/2'],
-                                        'HT2_FT2': ['odd_İlk Yarı / Maç Sonucu_2/2', 'odd_İY / MS_2/2'],
-                                        'HT1_FT2': ['odd_İlk Yarı / Maç Sonucu_1/2', 'odd_İY / MS_1/2'],
-                                        'HT2_FT1': ['odd_İlk Yarı / Maç Sonucu_2/1', 'odd_İY / MS_2/1']
-                                    })[mCode] || [];
-
-                                    for (const dtid of drawerTestIds) {
-                                        const found = drawerSearchList.find(b => b.getAttribute('data-testid') === dtid);
-                                        if (found) { targetBtn = found; break; }
-                                    }
-
-                                    if (!targetBtn) {
-                                        // Alt/Üst, Goller, Taraf sekmelerine geçerek ara
-                                        const tabKeywords = (mCode.startsWith('HT') && mCode.includes('_FT'))
-                                            ? ['Taraf', 'Genel']
-                                            : ['Alt/Üst', 'Goller', 'Genel'];
-                                        const tabButtons = Array.from(document.querySelectorAll('button, a, li, span')).filter(el => {
-                                            const t = (el.innerText || '').trim();
-                                            return tabKeywords.includes(t) && el.offsetHeight > 10 && !matchRow.contains(el);
-                                        });
-                                        for (const tabBtn of tabButtons) {
-                                            try { tabBtn.click(); } catch (e) {}
-                                            await new Promise(r => setTimeout(r, 500));
-                                            const tabBtns = Array.from(document.querySelectorAll('button[data-testid^="odd_"]')).filter(b => !matchRow.contains(b) && isNumericOddBtn(b));
-                                            for (const dtid of drawerTestIds) {
-                                                const f = tabBtns.find(b => b.getAttribute('data-testid') === dtid);
-                                                if (f) { targetBtn = f; break; }
-                                            }
-                                            if (!targetBtn) {
-                                                if (mCode === '1.5UST' || mCode === 'OVER_15') targetBtn = tabBtns.find(b => /1[,.]5.*Üst/i.test(b.getAttribute('data-testid') || ''));
-                                                else if (mCode === '3.5ALT') targetBtn = tabBtns.find(b => /3[,.]5.*Alt/i.test(b.getAttribute('data-testid') || ''));
-                                                else if (mCode === 'IY0.5UST' || mCode === 'HT_05_OVER') targetBtn = tabBtns.find(b => /(1\\.|İlk)\\s*Yarı.*0[,.]5.*Üst/i.test(b.getAttribute('data-testid') || ''));
-                                                else if (mCode.startsWith('HT') && mCode.includes('_FT')) {
-                                                    const pair = mCode.replace('HT', '').replace('_FT', '/');
-                                                    targetBtn = tabBtns.find(b => (b.getAttribute('data-testid') || '').includes(pair) && /(İlk Yarı|İY)/i.test(b.getAttribute('data-testid') || ''));
-                                                }
-                                            }
-                                            if (targetBtn) break;
-                                        }
-                                    }
-
-                                    if (!targetBtn) {
-                                        if (mCode === '1.5UST' || mCode === 'OVER_15') targetBtn = drawerSearchList.find(b => /1[,.]5.*Üst/i.test(b.getAttribute('data-testid') || ''));
-                                        else if (mCode === '3.5ALT') targetBtn = drawerSearchList.find(b => /3[,.]5.*Alt/i.test(b.getAttribute('data-testid') || ''));
-                                        else if (mCode === 'IY0.5UST' || mCode === 'HT_05_OVER') targetBtn = drawerSearchList.find(b => /(1\\.|İlk)\\s*Yarı.*0[,.]5.*Üst/i.test(b.getAttribute('data-testid') || ''));
-                                        else if (mCode.startsWith('HT') && mCode.includes('_FT')) {
-                                            const pair = mCode.replace('HT', '').replace('_FT', '/');
-                                            targetBtn = drawerSearchList.find(b => (b.getAttribute('data-testid') || '').includes(pair) && /(İlk Yarı|İY)/i.test(b.getAttribute('data-testid') || ''));
-                                        }
-                                    }
-
-                                    // Çekmeceyi kapat (bir sonraki maçla çakışmayı önle)
-                                    if (targetBtn) {
-                                        const liveOddVal = parseFloat((targetBtn.innerText || '').trim());
-                                        if (isNaN(liveOddVal) || liveOddVal < 1.15) {
-                                            console.warn('Canlı oran 1.15 altında veya geçersiz, atlandı: ' + matchCode + ' (' + targetBtn.innerText.trim() + ')');
-                                            try { moreTrigger.click(); } catch (e) {}
-                                            targetBtn = null;
-                                            continue;
-                                        }
-                                        targetBtn.click();
-                                        added = true;
-                                        selectedPicks.push({
-                                            title: (pick.homeTeam || '') + ' - ' + (pick.awayTeam || ''),
-                                            code: matchCode,
-                                            odd: targetBtn.innerText.trim(),
-                                            liveMbs
-                                        });
-                                        await new Promise(r => setTimeout(r, 900));
-                                        try { moreTrigger.click(); } catch (e) {}
-                                        await new Promise(r => setTimeout(r, 400));
-                                        autoAcceptAll();
-                                        targetBtn = null; // Aşağıdaki tekrar click bloğunu atla
-                                    } else {
-                                        try { moreTrigger.click(); } catch (e) {}
-                                    }
+                                    if (mCode === '1.5UST' || mCode === 'OVER_15') targetBtn = drawerSearchList.find(b => /1[,.]5.*Üst/i.test(b.getAttribute('data-testid') || ''));
+                                    else if (mCode === '3.5ALT') targetBtn = drawerSearchList.find(b => /3[,.]5.*Alt/i.test(b.getAttribute('data-testid') || ''));
+                                    try { moreTrigger.click(); } catch (e) {}
                                 }
                             }
-                            
+
                             if (!targetBtn) {
-                                if (!added) {
-                                    console.warn('Hedef market butonu bulunamadı veya kapalı, yanlış bahis basılmamak için atlandı: ' + matchCode + ' [' + mCode + ']');
-                                }
+                                console.warn('Hedef market butonu bulunamadı veya kapalı, yanlış bahis basılmamak için atlandı: ' + matchCode + ' [' + mCode + ']');
                             }
                             if (targetBtn) {
                                 const liveOddVal = parseFloat((targetBtn.innerText || '').trim());
@@ -596,8 +570,7 @@ app.whenReady().then(async () => {
                                     odd: targetBtn.innerText.trim(),
                                     liveMbs
                                 });
-                                // Acele etme, Nesine React UI kupona eklesin
-                                await new Promise(r => setTimeout(r, 1200));
+                                await new Promise(r => setTimeout(r, 1100));
                                 autoAcceptAll();
                             }
                         }
@@ -649,43 +622,50 @@ app.whenReady().then(async () => {
 
                     let nameSaved = false;
                     if (visibleNameInput) {
-                        visibleNameInput.focus();
-                        const safeName = nesineCouponName.slice(0, 20);
-                        const nativeInputValueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-                        if (nativeInputValueSetter) {
-                            nativeInputValueSetter.call(visibleNameInput, safeName);
-                        } else {
-                            visibleNameInput.value = safeName;
-                        }
-                        visibleNameInput.dispatchEvent(new Event('input', { bubbles: true }));
-                        visibleNameInput.dispatchEvent(new Event('change', { bubbles: true }));
-                        await new Promise(r => setTimeout(r, 500));
+                        let savedNameUsed = nesineCouponName.slice(0, 20);
+                        const fillAndSubmitName = async (nameStr) => {
+                            const inp = document.getElementById('basket-coupon-name') || visibleNameInput;
+                            inp.focus();
+                            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                            if (setter) setter.call(inp, nameStr);
+                            else inp.value = nameStr;
+                            inp.dispatchEvent(new Event('input', { bubbles: true }));
+                            inp.dispatchEvent(new Event('change', { bubbles: true }));
+                            await new Promise(r => setTimeout(r, 450));
 
-                        // 5. Modal konteynerini bul ve "Tamam" butonuna bas
-                        let modalBox = visibleNameInput.parentElement;
-                        while (modalBox && modalBox.parentElement && !(modalBox.innerText || '').includes('Tamam')) {
-                            modalBox = modalBox.parentElement;
-                        }
-                        const tamamBtn = modalBox
-                            ? Array.from(modalBox.querySelectorAll('button')).find(b => isVis(b) && /^(tamam|kaydet)$/i.test((b.innerText || '').trim()))
-                            : document.getElementById('saveCouponName');
-
-                        if (tamamBtn) {
-                            try { tamamBtn.click(); } catch(e){}
-                            // 6. Gerçek kayıt onayını bekle ("Kuponunuz Başarıyla Kaydedilmiştir" veya inputun kapanması)
-                            for (let s2 = 0; s2 < 30; s2++) {
-                                await new Promise(r => setTimeout(r, 200));
-                                const boxTxt = modalBox ? (modalBox.innerText || '') : (document.body.innerText || '');
-                                if (/başarıyla kaydedilmiştir|kupon adı kaydedilmiştir/i.test(boxTxt)) {
-                                    nameSaved = true;
-                                    break;
-                                }
-                                if (!isVis(document.getElementById('basket-coupon-name')) && !/geçerli|hata|rakam/i.test(boxTxt)) {
-                                    nameSaved = true;
-                                    break;
+                            let modalBox = inp.parentElement;
+                            while (modalBox && modalBox.parentElement && !(modalBox.innerText || '').includes('Tamam')) {
+                                modalBox = modalBox.parentElement;
+                            }
+                            const tamamBtn = modalBox
+                                ? Array.from(modalBox.querySelectorAll('button')).find(b => isVis(b) && /^(tamam|kaydet)$/i.test((b.innerText || '').trim()))
+                                : document.getElementById('saveCouponName');
+                            if (tamamBtn) {
+                                try { tamamBtn.click(); } catch (e) {}
+                                for (let s2 = 0; s2 < 25; s2++) {
+                                    await new Promise(r => setTimeout(r, 200));
+                                    const boxTxt = modalBox ? (modalBox.innerText || '') : (document.body.innerText || '');
+                                    if (/başarıyla kaydedilmiştir|kupon adı kaydedilmiştir/i.test(boxTxt)) {
+                                        return { saved: true, duplicate: false, modalBox };
+                                    }
+                                    if (/aynı isimde|farklı bir isim/i.test(boxTxt)) {
+                                        return { saved: false, duplicate: true, modalBox };
+                                    }
+                                    if (!isVis(document.getElementById('basket-coupon-name')) && !/geçerli|hata|rakam/i.test(boxTxt)) {
+                                        return { saved: true, duplicate: false, modalBox };
+                                    }
                                 }
                             }
+                            return { saved: false, duplicate: false, modalBox };
+                        };
+
+                        let resModal = await fillAndSubmitName(savedNameUsed);
+                        if (!resModal.saved && resModal.duplicate) {
+                            savedNameUsed = (nesineCouponName + 'G').slice(0, 20);
+                            resModal = await fillAndSubmitName(savedNameUsed);
                         }
+                        nameSaved = resModal.saved;
+                        const modalBox = resModal.modalBox;
 
                         // 7. "Bültene Geri Dön" veya modal kapat butonuna bas
                         await new Promise(r => setTimeout(r, 400));
@@ -708,7 +688,7 @@ app.whenReady().then(async () => {
                     return {
                         selectedCount: selectedPicks.length,
                         selectedOdds: selectedPicks,
-                        couponName: nesineCouponName,
+                        couponName: typeof savedNameUsed === 'string' ? savedNameUsed : nesineCouponName,
                         nameSaved,
                         maxLiveMbs
                     };
@@ -717,12 +697,13 @@ app.whenReady().then(async () => {
             const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Kupon ekleme zaman aşımı (45s)')), 45000));
             const stepResult = await Promise.race([execPromise, timeoutPromise]);
 
+            const usedSavedName = (stepResult && stepResult.couponName) ? stepResult.couponName : nesineCouponName;
             console.log(`   ✅ ${stepResult.selectedCount} maç seçildi.`);
             stepResult.selectedOdds.forEach(p => console.log(`      ⚽ ${p.title} (${p.odd})`));
             if (stepResult && stepResult.nameSaved) {
-                console.log(`   💾 Kupon Adı: "${stepResult.couponName}" hesaba kaydedildi!`);
+                console.log(`   💾 Kupon Adı: "${usedSavedName}" hesaba kaydedildi!`);
             } else {
-                console.log(`   ⚠️ Kupon Adı: "${stepResult.couponName}" kaydedilemedi.`);
+                console.log(`   ⚠️ Kupon Adı: "${usedSavedName}" kaydedilemedi.`);
             }
 
             await new Promise(r => setTimeout(r, 1500));
@@ -733,7 +714,7 @@ app.whenReady().then(async () => {
 
             processedResults.push({
                 couponNumber,
-                name: nesineCouponName,
+                name: usedSavedName,
                 title: coupon.title,
                 picks: stepResult.selectedOdds,
                 savedInAccount: !!(stepResult && stepResult.nameSaved),
