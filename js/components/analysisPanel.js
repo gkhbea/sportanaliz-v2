@@ -31,6 +31,7 @@ const AnalysisPanel = {
         html += '<div class="analysis-grid">';
 
         html += this.renderFootballProbabilities(analysisResult);
+        html += this.renderMonteCarloSimulationCard(analysisResult, match);
         html += this.renderConfidenceRisk(riskResult);
         
         // 2. ⏱️ İlk Yarı (İY) Detaylı Analizi
@@ -59,6 +60,100 @@ const AnalysisPanel = {
         html += '</div>';
 
         return html;
+    },
+
+    /**
+     * 🎲 Dixon-Coles & 10.000 Monte Carlo Maç Simülasyonu Kartı
+     */
+    renderMonteCarloSimulationCard(result, match = {}) {
+        const SimRef = (typeof window !== 'undefined' && window.SimulationEngine) ? window.SimulationEngine : null;
+        const odds = match?.odds || result?.odds || {};
+        const model = SimRef && typeof SimRef.buildModel === 'function' ? SimRef.buildModel(odds) : null;
+        const sim = result?.simulation || (model ? {
+            lh: model.lh,
+            la: model.la,
+            totalXg: model.totalXg,
+            fitQuality: model.fitQuality,
+            fitRmse: model.fitRmse,
+            overround1x2: model.overround1x2,
+            topScores: model.topScores,
+            cleanSheet: model.cleanSheet,
+            entropy: model.entropy
+        } : null);
+        if (!sim) return '';
+
+        const mc = (SimRef && model && typeof SimRef.runMatchMonteCarlo === 'function')
+            ? SimRef.runMatchMonteCarlo(model, 10000, match?.iddaaCode || `${result.homeTeam}_${result.awayTeam}`)
+            : null;
+        const scores = mc?.topScores || sim.topScores || [];
+        const edgeRows = [];
+        if (SimRef && model) {
+            [
+                { code: 'MS1', label: 'MS 1', odd: odds.home },
+                { code: 'MSX', label: 'MS X', odd: odds.draw },
+                { code: 'MS2', label: 'MS 2', odd: odds.away },
+                { code: '2.5UST', label: '2.5 Üst', odd: odds.over25 },
+                { code: '2.5ALT', label: '2.5 Alt', odd: odds.under25 },
+                { code: 'KG_VAR', label: 'KG Var', odd: odds.bttsYes }
+            ].forEach(item => {
+                if (item.odd > 1) {
+                    const ev = SimRef.evaluatePick(model, item.code, item.odd, match);
+                    if (ev) edgeRows.push({ label: item.label, ...ev });
+                }
+            });
+        }
+
+        return `
+            <div class="analysis-card" style="border:1px solid rgba(56,189,248,0.35);background:linear-gradient(180deg, rgba(15,23,42,0.92), rgba(15,23,42,0.75));">
+                <div class="analysis-card-title" style="color:#38BDF8;">🎲 10.000 Monte Carlo Maç Simülasyonu (Dixon-Coles)</div>
+                <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:10px;font-size:0.78rem;">
+                    <div style="background:rgba(255,255,255,0.04);padding:8px;border-radius:8px;text-align:center;">
+                        <div style="color:var(--text-muted);font-size:0.7rem;">Kalibre xG (λ)</div>
+                        <strong style="color:#38BDF8;">${sim.lh} vs ${sim.la}</strong>
+                    </div>
+                    <div style="background:rgba(255,255,255,0.04);padding:8px;border-radius:8px;text-align:center;">
+                        <div style="color:var(--text-muted);font-size:0.7rem;">Bahisçi Marjı</div>
+                        <strong style="color:${sim.overround1x2 > 23.5 ? '#F59E0B' : '#10B981'};">%${sim.overround1x2}</strong>
+                    </div>
+                    <div style="background:rgba(255,255,255,0.04);padding:8px;border-radius:8px;text-align:center;">
+                        <div style="color:var(--text-muted);font-size:0.7rem;">Uyum (RMSE)</div>
+                        <strong style="color:#A7F3D0;">${sim.fitRmse}</strong>
+                    </div>
+                </div>
+                ${mc ? `
+                    <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:0.76rem;color:#E2E8F0;background:rgba(56,189,248,0.08);padding:8px 10px;border-radius:8px;margin-bottom:10px;">
+                        <span>MS1: <b>%${mc.homePct}</b></span>
+                        <span>X: <b>%${mc.drawPct}</b></span>
+                        <span>MS2: <b>%${mc.awayPct}</b></span>
+                        <span>2.5Ü: <b>%${mc.over25Pct}</b></span>
+                        <span>KG Var: <b>%${mc.bttsYesPct}</b></span>
+                    </div>
+                ` : ''}
+                ${sim.cleanSheet ? `
+                    <div style="font-size:0.74rem;color:var(--text-secondary);margin-bottom:8px;">
+                        🧤 Gol Yememe: Ev <b>%${sim.cleanSheet.home}</b> · Dep <b>%${sim.cleanSheet.away}</b> · Tahmin Zorluğu (Entropi): <b>${sim.entropy}</b>
+                    </div>
+                ` : ''}
+                ${scores.length > 0 ? `
+                    <div style="margin-bottom:10px;">
+                        <div style="font-size:0.72rem;color:var(--text-muted);margin-bottom:4px;">En Olası 5 Skor</div>
+                        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                            ${scores.slice(0, 5).map(s => `<span style="background:rgba(0,240,255,0.12);border:1px solid rgba(0,240,255,0.3);color:#E0F2FE;padding:2px 8px;border-radius:6px;font-size:0.74rem;font-weight:700;">${s.score} (%${s.prob})</span>`).join('')}
+                        </div>
+                    </div>
+                ` : ''}
+                ${edgeRows.length > 0 ? `
+                    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;font-size:0.72rem;">
+                        ${edgeRows.map(r => `
+                            <div style="background:rgba(255,255,255,0.03);padding:5px 8px;border-radius:6px;display:flex;justify-content:space-between;">
+                                <span><b>${r.label}</b> (${r.odd})</span>
+                                <span style="color:${r.edgePct >= 0 ? '#10B981' : '#94A3B8'};">%${r.simProbPct} (${r.edgePct >= 0 ? '+' : ''}${r.edgePct}%)</span>
+                            </div>
+                        `).join('')}
+                    </div>
+                ` : ''}
+            </div>
+        `;
     },
 
     /**

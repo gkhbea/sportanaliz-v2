@@ -2,6 +2,7 @@
 if (typeof window === 'undefined' && typeof require !== 'undefined') {
     if (!global.Statistics) global.Statistics = require('../utils/statistics.js');
     if (!global.PoissonModel) global.PoissonModel = require('./poissonModel.js');
+    if (!global.SimulationEngine) global.SimulationEngine = require('./simulationEngine.js');
 }
 
 /**
@@ -29,10 +30,40 @@ const FootballAnalysis = {
         const awayStrength = this.calculateTeamStrength(away, 'away');
 
         // Beklenen goller
-        const expectedGoals = this.calculateExpectedGoals(home, away, homeStrength, awayStrength);
+        const formXG = this.calculateExpectedGoals(home, away, homeStrength, awayStrength);
+        const SimRef = (typeof window !== 'undefined' && window.SimulationEngine)
+            || (typeof global !== 'undefined' && global.SimulationEngine)
+            || (typeof require !== 'undefined' ? require('./simulationEngine.js') : null);
+        const simModel = SimRef && typeof SimRef.buildModel === 'function' ? SimRef.buildModel(odds) : null;
+
+        let expectedGoals = formXG;
+        if (simModel) {
+            const hasRealTeamStats = Boolean(home.home_goals_avg || away.away_goals_avg || home.goals_scored_avg);
+            const simWeight = hasRealTeamStats ? 0.70 : 0.85;
+            expectedGoals = {
+                home: Math.round((simModel.lh * simWeight + formXG.home * (1 - simWeight)) * 100) / 100,
+                away: Math.round((simModel.la * simWeight + formXG.away * (1 - simWeight)) * 100) / 100
+            };
+        }
 
         // Poisson modeli
         const poisson = PoissonModel.calculate(expectedGoals.home, expectedGoals.away);
+
+        const simulation = simModel ? {
+            lh: simModel.lh,
+            la: simModel.la,
+            totalXg: simModel.totalXg,
+            xgDiff: simModel.xgDiff,
+            fitQuality: simModel.fitQuality,
+            fitRmse: simModel.fitRmse,
+            overround1x2: simModel.overround1x2,
+            overroundOu25: simModel.overroundOu25,
+            topScores: simModel.topScores,
+            cleanSheet: simModel.cleanSheet,
+            upsetRisk: simModel.upsetRisk,
+            entropy: simModel.entropy,
+            probsPct: Object.fromEntries(Object.entries(simModel.probs).map(([k, v]) => [k, +(v * 100).toFixed(1)]))
+        } : null;
 
         // Form analizi (Son 8 Maç)
         const homeWins = (home.last8_wins !== undefined) ? home.last8_wins : (home.last5_wins || 0);
@@ -75,6 +106,7 @@ const FootballAnalysis = {
             form: { home: homeForm, away: awayForm },
             h2h: h2hAnalysis,
             odds: oddsAnalysis,
+            simulation,
             bttsAnalysis,
             handicapAnalysis,
             factors,

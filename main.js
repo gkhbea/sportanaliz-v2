@@ -55,21 +55,34 @@ if (!electron || !electron.app) {
         });
 
         app.whenReady().then(async () => {
-            // 1. Yerel Express Proxy Sunucusunu Başlat
-            try {
-                require('./proxy-server.js');
-                console.log('[DESKTOP] Express proxy sunucusu başlatıldı.');
-            } catch (err) {
-                console.warn('[DESKTOP] Proxy sunucusu kontrolü:', err.message);
+            // 1. Yerel Express Proxy Sunucusu zaten çalışıyor mu kontrol et (çift zamanlayıcıyı önle)
+            const alreadyRunning = await waitForServer(SERVER_URL, 1200);
+            if (!alreadyRunning) {
+                try {
+                    require('./proxy-server.js');
+                    console.log('[DESKTOP] Express proxy sunucusu başlatıldı.');
+                } catch (err) {
+                    console.warn('[DESKTOP] Proxy sunucusu kontrolü:', err.message);
+                }
+
+                // 2. Sunucunun hazır olmasını bekle (en fazla 10 saniye)
+                await waitForServer(SERVER_URL, 10000);
+            } else {
+                console.log('[DESKTOP] Mevcut proxy sunucusuna bağlanılıyor.');
             }
 
-            // 2. Sunucunun hazır olmasını bekle (en fazla 10 saniye)
-            await waitForServer(SERVER_URL, 10000);
+            // 3. Eski Chromium HTTP / ServiceWorker önbelleğini temizle (localStorage ve oturum çerezleri korunur)
+            try {
+                if (electron.session && electron.session.defaultSession) {
+                    await electron.session.defaultSession.clearCache();
+                    await electron.session.defaultSession.clearStorageData({ storages: ['serviceworkers', 'cachestorage'] });
+                }
+            } catch (e) {}
 
-            // 3. Ana Pencereyi Oluştur
+            // 4. Ana Pencereyi Oluştur
             createWindow();
 
-            // 4. Sistem Tepsisi (Tray) İkonunu Oluştur
+            // 5. Sistem Tepsisi (Tray) İkonunu Oluştur
             createTray();
 
             app.on('activate', () => {
@@ -201,6 +214,12 @@ if (!electron || !electron.app) {
                     label: '🔄 Sayfayı Yenile',
                     click: () => {
                         if (mainWindow) mainWindow.reload();
+                    }
+                },
+                {
+                    label: '🤖 7/24 Server Paneli (localhost:3333)',
+                    click: () => {
+                        shell.openExternal('http://localhost:3333');
                     }
                 },
                 { type: 'separator' },

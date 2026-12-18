@@ -1410,8 +1410,9 @@ const CouponPanel = {
 
         const matches = evalResult.evaluatedMatches || coupon.matches || [];
 
-        // 🎯 Kupon Tutma Olasılığı Hesaplama & Tasarımı
-        const winProb = coupon.confidence || coupon.winProbability || 88;
+        // 🎯 Kupon Tutma Olasılığı Hesaplama & Tasarımı (Gerçek Monte Carlo Ortak İsabeti)
+        const sim = coupon.simulation || null;
+        const winProb = sim ? Math.round(sim.mcWinProbPct) : (coupon.winProbability || coupon.confidence || 88);
         let probBadgeColor = '#10B981';
         let probBg = 'rgba(16,185,129,0.15)';
         let probBorder = 'rgba(16,185,129,0.35)';
@@ -1419,30 +1420,34 @@ const CouponPanel = {
         let probGlow = 'rgba(16,185,129,0.6)';
         let probGradient = 'linear-gradient(90deg, #10B981, #34D399)';
 
-        if (winProb >= 92) {
+        const isUltra = sim ? (winProb >= 55) : (winProb >= 92);
+        const isHigh = sim ? (winProb >= 42) : (winProb >= 88);
+        const isIdeal = sim ? (winProb >= 30) : (winProb >= 80);
+
+        if (isUltra) {
             probBadgeColor = '#10B981';
             probLabel = '🏆 Ultra Garantör';
             probBg = 'rgba(16,185,129,0.15)';
             probBorder = 'rgba(16,185,129,0.4)';
             probGradient = 'linear-gradient(90deg, #10B981, #34D399)';
             probGlow = 'rgba(16,185,129,0.6)';
-        } else if (winProb >= 88) {
+        } else if (isHigh) {
             probBadgeColor = '#00F0FF';
-            probLabel = '⚡ Çok Yüksek İhtimal';
+            probLabel = '⚡ Yüksek İhtimal';
             probBg = 'rgba(0,240,255,0.15)';
             probBorder = 'rgba(0,240,255,0.4)';
             probGradient = 'linear-gradient(90deg, #00F0FF, #3B82F6)';
             probGlow = 'rgba(0,240,255,0.6)';
-        } else if (winProb >= 80) {
+        } else if (isIdeal) {
             probBadgeColor = '#8B5CF6';
-            probLabel = '🎯 İdeal Olasılık';
+            probLabel = '🎯 Dengeli İdeal';
             probBg = 'rgba(139,92,246,0.15)';
             probBorder = 'rgba(139,92,246,0.4)';
             probGradient = 'linear-gradient(90deg, #8B5CF6, #A855F7)';
             probGlow = 'rgba(139,92,246,0.6)';
         } else {
             probBadgeColor = '#F59E0B';
-            probLabel = '💎 Yüksek Değer & Sürpriz';
+            probLabel = '💎 Yüksek Çarpan & Value';
             probBg = 'rgba(245,158,11,0.15)';
             probBorder = 'rgba(245,158,11,0.4)';
             probGradient = 'linear-gradient(90deg, #F59E0B, #EF4444)';
@@ -1517,6 +1522,20 @@ const CouponPanel = {
                         <div style="width:100%;background:rgba(255,255,255,0.08);border-radius:10px;height:8px;overflow:hidden;border:1px solid rgba(255,255,255,0.05);">
                             <div style="width:${winProb}%;height:100%;background:${probGradient};border-radius:10px;box-shadow:0 0 12px ${probGlow};transition:width 0.8s cubic-bezier(0.4, 0, 0.2, 1);"></div>
                         </div>
+                        ${sim ? (() => {
+                            const L = matches.length || sim.legDistPct?.length - 1 || 2;
+                            const distFull = sim.legDistPct?.[L] ?? sim.mcWinProbPct;
+                            const distNear = L >= 1 ? (sim.legDistPct?.[L - 1] ?? 0) : 0;
+                            const avgLeg = coupon.avgLegProbability || coupon.avgProbability || Math.round(sim.minLegProbPct);
+                            return `
+                                <div style="margin-top:8px;padding-top:8px;border-top:1px dashed rgba(255,255,255,0.1);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;font-size:0.72rem;">
+                                    <div style="color:#38BDF8;">🎲 <b>MC (${(sim.trials || 20000).toLocaleString('tr-TR')}):</b> %${sim.mcWinProbPct} tam isabet</div>
+                                    <div style="color:#A7F3D0;text-align:right;">📊 <b>Ort. Tek Maç:</b> %${avgLeg}</div>
+                                    <div style="color:#CBD5E1;">📈 <b>Dağılım:</b> ${L}/${L}: %${distFull} · ${Math.max(0, L - 1)}/${L}: %${distNear}</div>
+                                    <div style="color:#FDE68A;text-align:right;">⚖️ <b>Adil:</b> ${sim.fairTotalOdd} · <b>MBS:</b> ${sim.maxMbs || '-'}</div>
+                                </div>
+                            `;
+                        })() : ''}
                     </div>
 
                     <p style="margin:10px 0 0 0;font-size:0.82rem;color:var(--text-muted);line-height:1.4;">
@@ -1694,6 +1713,12 @@ const CouponPanel = {
                         </span>
                         ${mackolikLink}
                     </div>
+                    ${(matchItem.simProb != null || matchItem.xgSim) ? `
+                        <div style="font-size:0.72rem;color:#67E8F9;margin-top:5px;background:rgba(6,182,212,0.1);border:1px solid rgba(6,182,212,0.28);padding:3px 8px;border-radius:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                            <span>🎲 <b>Sim:</b> %${matchItem.simProb ?? matchItem.probability ?? '-'} · <b>Adil Oran:</b> ${matchItem.fairOdd ?? '-'} · <b>MBS ${matchItem.mbs || 3}</b></span>
+                            ${matchItem.topScoresText ? `<span style="color:#A5F3FC;">| 🎯 Skorlar: ${matchItem.topScoresText}</span>` : ''}
+                        </div>
+                    ` : ''}
                     ${matchRating ? `
                         <div style="font-size:0.72rem;color:#38bdf8;margin-top:5px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.22);padding:3px 8px;border-radius:6px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                             <span style="font-weight:800;color:#00F0FF;">📊 Maç Reytingi:</span> <span>${matchRating}</span>

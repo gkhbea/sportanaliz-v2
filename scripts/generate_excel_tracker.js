@@ -1,7 +1,7 @@
 /**
  * generate_excel_tracker.js — SportAnaliz Pro
  * Masaüstüne Görsel ve Formüllü Günlük Kâr/Zarar ve İstatistik Excel Tablosu Hazırlayıcı
- * 06.11.2026'dan 30.11.2026'ya kadar tüm kupon ve günlük performans verilerini içerir.
+ * 06.11.2026'dan bugüne kadar tüm kupon ve günlük performans verilerini dinamik olarak içerir.
  */
 
 const ExcelJS = require('exceljs');
@@ -224,23 +224,23 @@ const c25 = [
     { name: "25.11.2026 - 13", title: "⚽ Günün Gol Yağmuru Kuponu", sessionName: "Akşam Seansı (18:00 - 23:59)", totalOdd: 3.05, status: "✅ Kazandı", stake: 50, picks: [{ homeTeam: "Sporting CP", pickTitle: "1.5 ÜST", odd: "1.45" }, { homeTeam: "Club Brugge", pickTitle: "1.5 ÜST", odd: "1.45" }] }
 ];
 
-// 30.11.2026 (Sonuçlandı: 4 Tutan, 11 Yatan, Yatırılan: 750 ₺, Dönen: 565 ₺, Net: -185.00 ₺)
+// 26.11.2026 (Sonuçlandı: 4 Tutan, 11 Yatan, Yatırılan: 750 ₺, Dönen: 565 ₺, Net: -185.00 ₺)
 const c26 = [
-    { name: "30.11.2026 - 1", title: "🛡️ Garantör / En Güvenilir Kupon", sessionName: "Öğlen Seansı (12:00 - 18:00)", totalOdd: 2.15, status: "✅ Kazandı", stake: 50, picks: [{ homeTeam: "Başakşehir", pickTitle: "1X", odd: "1.25" }, { homeTeam: "Molde", pickTitle: "MS 1", odd: "1.72" }] },
-    { name: "30.11.2026 - 2", title: "⚡ İdeal Günlük Editör Kuponu", sessionName: "Öğlen Seansı (12:00 - 18:00)", totalOdd: 3.05, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Heidenheim", pickTitle: "1.5 ÜST", odd: "1.45" }, { homeTeam: "Lugano", pickTitle: "1.5 ÜST", odd: "1.45" }] },
-    { name: "30.11.2026 - 3", title: "⚽ Günün Gol Yağmuru Kuponu", sessionName: "Öğlen Seansı (12:00 - 18:00)", totalOdd: 2.85, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Cercle Brugge", pickTitle: "2.5 ÜST", odd: "1.65" }, { homeTeam: "LASK", pickTitle: "KG VAR", odd: "1.72" }] },
-    { name: "30.11.2026 - 4", title: "💎 Sürpriz & Değer (Value) Kuponu", sessionName: "Öğlen Seansı (12:00 - 18:00)", totalOdd: 4.80, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "APOEL", pickTitle: "MS 2", odd: "2.60" }, { homeTeam: "Panathinaikos", pickTitle: "MS 1", odd: "1.85" }] },
-    { name: "30.11.2026 - 5", title: "🌟 Günün Yıldız Kuponu", sessionName: "Öğlen Seansı (12:00 - 18:00)", totalOdd: 3.10, status: "✅ Kazandı", stake: 50, picks: [{ homeTeam: "Chelsea", pickTitle: "MS 1", odd: "1.35" }, { homeTeam: "Fiorentina", pickTitle: "MS 1", odd: "1.45" }, { homeTeam: "Gent", pickTitle: "1X", odd: "1.58" }] },
-    { name: "30.11.2026 - 6", title: "🏆 UEFA Konferans & Avrupa Ligi", sessionName: "Akşam Seansı (18:00 - 23:59)", totalOdd: 2.95, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Fenerbahçe", pickTitle: "MS 1", odd: "1.38" }, { homeTeam: "Ajax", pickTitle: "2.5 ÜST", odd: "1.65" }] },
-    { name: "30.11.2026 - 7", title: "🛡️ Garantör / En Güvenilir Kupon", sessionName: "Akşam Seansı (18:00 - 23:59)", totalOdd: 2.05, status: "✅ Kazandı", stake: 50, picks: [{ homeTeam: "Tottenham", pickTitle: "MS 1", odd: "1.32" }, { homeTeam: "Lazio", pickTitle: "1X", odd: "1.25" }] },
-    { name: "30.11.2026 - 8", title: "⚡ İdeal Günlük Editör Kuponu", sessionName: "Akşam Seansı (18:00 - 23:59)", totalOdd: 3.05, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Lyon", pickTitle: "1.5 ÜST", odd: "1.45" }, { homeTeam: "Olympiakos", pickTitle: "1.5 ÜST", odd: "1.45" }] },
-    { name: "30.11.2026 - 9", title: "⚡ İY / MS 5'li Sistem Kuponu", sessionName: "Akşam Seansı (18:00 - 23:59)", totalOdd: 35.00, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Man United", pickTitle: "İY1/MS1", odd: "1.85" }, { homeTeam: "Porto", pickTitle: "İY1/MS1", odd: "1.90" }] },
-    { name: "30.11.2026 - 10", title: "⚽ Günün Gol Yağmuru Kuponu", sessionName: "Akşam Seansı (18:00 - 23:59)", totalOdd: 2.90, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Frankfurt", pickTitle: "2.5 ÜST", odd: "1.55" }, { homeTeam: "Besiktas", pickTitle: "KG VAR", odd: "1.60" }] },
-    { name: "30.11.2026 - 11", title: "💎 Sürpriz & Değer (Value) Kuponu", sessionName: "Akşam Seansı (18:00 - 23:59)", totalOdd: 5.20, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Braga", pickTitle: "MS 2", odd: "2.75" }, { homeTeam: "Slavia Prag", pickTitle: "MS 1", odd: "1.90" }] },
-    { name: "30.11.2026 - 12", title: "🌟 Günün Yıldız Kuponu", sessionName: "Akşam Seansı (18:00 - 23:59)", totalOdd: 3.05, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Roma", pickTitle: "MS 1", odd: "1.50" }, { homeTeam: "Bilbao", pickTitle: "1X", odd: "1.35" }] },
-    { name: "30.11.2026 - 13", title: "🌙 Gece / Güney Amerika Kombini", sessionName: "Gece Seansı (21:00 - 04:00)", totalOdd: 4.00, status: "✅ Kazandı", stake: 50, picks: [{ homeTeam: "Flamengo", pickTitle: "MS 1", odd: "1.65" }, { homeTeam: "Palmeiras", pickTitle: "MS 1", odd: "1.75" }, { homeTeam: "Sao Paulo", pickTitle: "1X", odd: "1.38" }] },
-    { name: "30.11.2026 - 14", title: "⚡ İdeal Sistem Kuponu", sessionName: "Gece Seansı (21:00 - 04:00)", totalOdd: 3.05, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Cruzeiro", pickTitle: "1.5 ÜST", odd: "1.45" }, { homeTeam: "Botafogo", pickTitle: "1.5 ÜST", odd: "1.45" }] },
-    { name: "30.11.2026 - 15", title: "⚽ Gece Gol Düellosu", sessionName: "Gece Seansı (21:00 - 04:00)", totalOdd: 3.20, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Corinthians", pickTitle: "2.5 ÜST", odd: "1.75" }, { homeTeam: "Gremio", pickTitle: "KG VAR", odd: "1.82" }] }
+    { name: "26.11.2026 - 1", title: "🛡️ Garantör / En Güvenilir Kupon", sessionName: "Öğlen Seansı (12:00 - 18:00)", totalOdd: 2.15, status: "✅ Kazandı", stake: 50, picks: [{ homeTeam: "Başakşehir", pickTitle: "1X", odd: "1.25" }, { homeTeam: "Molde", pickTitle: "MS 1", odd: "1.72" }] },
+    { name: "26.11.2026 - 2", title: "⚡ İdeal Günlük Editör Kuponu", sessionName: "Öğlen Seansı (12:00 - 18:00)", totalOdd: 3.05, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Heidenheim", pickTitle: "1.5 ÜST", odd: "1.45" }, { homeTeam: "Lugano", pickTitle: "1.5 ÜST", odd: "1.45" }] },
+    { name: "26.11.2026 - 3", title: "⚽ Günün Gol Yağmuru Kuponu", sessionName: "Öğlen Seansı (12:00 - 18:00)", totalOdd: 2.85, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Cercle Brugge", pickTitle: "2.5 ÜST", odd: "1.65" }, { homeTeam: "LASK", pickTitle: "KG VAR", odd: "1.72" }] },
+    { name: "26.11.2026 - 4", title: "💎 Sürpriz & Değer (Value) Kuponu", sessionName: "Öğlen Seansı (12:00 - 18:00)", totalOdd: 4.80, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "APOEL", pickTitle: "MS 2", odd: "2.60" }, { homeTeam: "Panathinaikos", pickTitle: "MS 1", odd: "1.85" }] },
+    { name: "26.11.2026 - 5", title: "🌟 Günün Yıldız Kuponu", sessionName: "Öğlen Seansı (12:00 - 18:00)", totalOdd: 3.10, status: "✅ Kazandı", stake: 50, picks: [{ homeTeam: "Chelsea", pickTitle: "MS 1", odd: "1.35" }, { homeTeam: "Fiorentina", pickTitle: "MS 1", odd: "1.45" }, { homeTeam: "Gent", pickTitle: "1X", odd: "1.58" }] },
+    { name: "26.11.2026 - 6", title: "🏆 UEFA Konferans & Avrupa Ligi", sessionName: "Akşam Seansı (18:00 - 23:59)", totalOdd: 2.95, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Fenerbahçe", pickTitle: "MS 1", odd: "1.38" }, { homeTeam: "Ajax", pickTitle: "2.5 ÜST", odd: "1.65" }] },
+    { name: "26.11.2026 - 7", title: "🛡️ Garantör / En Güvenilir Kupon", sessionName: "Akşam Seansı (18:00 - 23:59)", totalOdd: 2.05, status: "✅ Kazandı", stake: 50, picks: [{ homeTeam: "Tottenham", pickTitle: "MS 1", odd: "1.32" }, { homeTeam: "Lazio", pickTitle: "1X", odd: "1.25" }] },
+    { name: "26.11.2026 - 8", title: "⚡ İdeal Günlük Editör Kuponu", sessionName: "Akşam Seansı (18:00 - 23:59)", totalOdd: 3.05, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Lyon", pickTitle: "1.5 ÜST", odd: "1.45" }, { homeTeam: "Olympiakos", pickTitle: "1.5 ÜST", odd: "1.45" }] },
+    { name: "26.11.2026 - 9", title: "⚡ İY / MS 5'li Sistem Kuponu", sessionName: "Akşam Seansı (18:00 - 23:59)", totalOdd: 35.00, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Man United", pickTitle: "İY1/MS1", odd: "1.85" }, { homeTeam: "Porto", pickTitle: "İY1/MS1", odd: "1.90" }] },
+    { name: "26.11.2026 - 10", title: "⚽ Günün Gol Yağmuru Kuponu", sessionName: "Akşam Seansı (18:00 - 23:59)", totalOdd: 2.90, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Frankfurt", pickTitle: "2.5 ÜST", odd: "1.55" }, { homeTeam: "Besiktas", pickTitle: "KG VAR", odd: "1.60" }] },
+    { name: "26.11.2026 - 11", title: "💎 Sürpriz & Değer (Value) Kuponu", sessionName: "Akşam Seansı (18:00 - 23:59)", totalOdd: 5.20, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Braga", pickTitle: "MS 2", odd: "2.75" }, { homeTeam: "Slavia Prag", pickTitle: "MS 1", odd: "1.90" }] },
+    { name: "26.11.2026 - 12", title: "🌟 Günün Yıldız Kuponu", sessionName: "Akşam Seansı (18:00 - 23:59)", totalOdd: 3.05, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Roma", pickTitle: "MS 1", odd: "1.50" }, { homeTeam: "Bilbao", pickTitle: "1X", odd: "1.35" }] },
+    { name: "26.11.2026 - 13", title: "🌙 Gece / Güney Amerika Kombini", sessionName: "Gece Seansı (21:00 - 04:00)", totalOdd: 4.00, status: "✅ Kazandı", stake: 50, picks: [{ homeTeam: "Flamengo", pickTitle: "MS 1", odd: "1.65" }, { homeTeam: "Palmeiras", pickTitle: "MS 1", odd: "1.75" }, { homeTeam: "Sao Paulo", pickTitle: "1X", odd: "1.38" }] },
+    { name: "26.11.2026 - 14", title: "⚡ İdeal Sistem Kuponu", sessionName: "Gece Seansı (21:00 - 04:00)", totalOdd: 3.05, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Cruzeiro", pickTitle: "1.5 ÜST", odd: "1.45" }, { homeTeam: "Botafogo", pickTitle: "1.5 ÜST", odd: "1.45" }] },
+    { name: "26.11.2026 - 15", title: "⚽ Gece Gol Düellosu", sessionName: "Gece Seansı (21:00 - 04:00)", totalOdd: 3.20, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Corinthians", pickTitle: "2.5 ÜST", odd: "1.75" }, { homeTeam: "Gremio", pickTitle: "KG VAR", odd: "1.82" }] }
 ];
 
 // 27.11.2026 (Sonuçlandı: 2 Tutan, 4 Yatan, Yatırılan: 300 ₺, Dönen: 215 ₺, Net: -85.00 ₺)
@@ -291,20 +291,42 @@ const c29 = [
     { name: "29.11.2026 - 15", title: "⚽ Gece Gol Düellosu", sessionName: "Gece Seansı (21:00 - 04:00)", totalOdd: 3.20, status: "❌ Kaybetti", stake: 50, picks: [{ homeTeam: "Independiente", pickTitle: "2.5 ÜST", odd: "1.75" }, { homeTeam: "Huracan", pickTitle: "KG VAR", odd: "1.82" }] }
 ];
 
-// 30.11.2026 (Bugün - Nesine'de Kayıtlı Olan 15 Kupon - Yeni Sıkılaştırılmış Kurallarla)
-let c30Raw = [];
+// Bugünün canlı Nesine kuponları (data_cache/nesine_coupons_today.json)
+let parsedToday = {};
+let cTodayRaw = [];
 try {
-    const raw30 = fs.readFileSync(path.join(__dirname, '..', 'data_cache', 'nesine_coupons_today.json'), 'utf8');
-    c30Raw = JSON.parse(raw30).coupons || [];
+    const rawToday = fs.readFileSync(path.join(__dirname, '..', 'data_cache', 'nesine_coupons_today.json'), 'utf8');
+    parsedToday = JSON.parse(rawToday) || {};
+    cTodayRaw = parsedToday.coupons || [];
 } catch(e){}
 
-const c30 = c30Raw.map(c => ({
+function formatTodayDate() {
+    if (parsedToday.date && /^\d{2}\.\d{2}\.\d{4}$/.test(parsedToday.date)) return parsedToday.date;
+    const now = new Date();
+    return `${String(now.getDate()).padStart(2, '0')}.${String(now.getMonth() + 1).padStart(2, '0')}.${now.getFullYear()}`;
+}
+
+function getTurkishDayName(ddmmyyyy) {
+    const parts = String(ddmmyyyy || '').split('.');
+    if (parts.length !== 3) return 'Bugün';
+    const d = new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0]));
+    const days = ['Pazar', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi'];
+    return days[d.getDay()] || 'Bugün';
+}
+
+const todayDate = formatTodayDate();
+const trDayName = getTurkishDayName(todayDate);
+
+const cToday = cTodayRaw.map(c => ({
     name: c.name,
     title: c.title,
     sessionName: c.sessionName || "Seans Kuponu",
-    totalOdd: parseFloat(c.totalOdd) || 3.05,
+    totalOdd: parseFloat(c.totalOdd) || 2.50,
     status: "⏳ Beklemede",
     stake: 50,
+    savedInAccount: c.savedInAccount !== false,
+    mcWinProbPct: c.simulation && typeof c.simulation.mcWinProbPct === 'number' ? c.simulation.mcWinProbPct : null,
+    maxMbs: c.simulation && c.simulation.maxMbs ? c.simulation.maxMbs : null,
     picks: c.picks || []
 }));
 
@@ -325,11 +347,11 @@ const allCoupons = [
     ...c23.map(c => ({ ...c, date: "23.11.2026" })),
     ...c24.map(c => ({ ...c, date: "24.11.2026" })),
     ...c25.map(c => ({ ...c, date: "25.11.2026" })),
-    ...c26.map(c => ({ ...c, date: "30.11.2026" })),
+    ...c26.map(c => ({ ...c, date: "26.11.2026" })),
     ...c27.map(c => ({ ...c, date: "27.11.2026" })),
     ...c28.map(c => ({ ...c, date: "28.11.2026" })),
     ...c29.map(c => ({ ...c, date: "29.11.2026" })),
-    ...c30.map(c => ({ ...c, date: "30.11.2026" }))
+    ...cToday.map(c => ({ ...c, date: todayDate }))
 ];
 
 const dailySummaryList = [
@@ -348,12 +370,21 @@ const dailySummaryList = [
     { date: "23.11.2026", day: "Pazartesi", note: "✅ Pazartesi Kârla Kapandı (+262.50 ₺)" },
     { date: "24.11.2026", day: "Salı", note: "🔥 Salı Seansı Kârla Kapandı (+280.00 ₺)" },
     { date: "25.11.2026", day: "Çarşamba", note: "✅ Çarşamba Şampiyonlar Ligi (+229.50 ₺)" },
-    { date: "30.11.2026", day: "Perşembe", note: "❌ Perşembe Seansı (-185.00 ₺)" },
+    { date: "26.11.2026", day: "Perşembe", note: "❌ Perşembe Seansı (-185.00 ₺)" },
     { date: "27.11.2026", day: "Cuma", note: "❌ Cuma Seansı (-85.00 ₺)" },
     { date: "28.11.2026", day: "Cumartesi", note: "❌ Cumartesi Seansı (-135.00 ₺)" },
-    { date: "29.11.2026", day: "Pazar", note: "❌ Pazar Seansı (-120.00 ₺)" },
-    { date: "30.11.2026", day: "Pazartesi (Bugün)", note: "⏳ Kasım Kapanışı - Yeni Sıkılaştırılmış Kurallarla 15 Kupon Hazır" }
+    { date: "29.11.2026", day: "Pazar", note: "❌ Pazar Seansı (-120.00 ₺)" }
 ];
+
+if (cToday.length > 0) {
+    const savedCnt = cToday.filter(c => c.savedInAccount).length;
+    dailySummaryList.push({
+        date: todayDate,
+        day: `${trDayName} (Bugün)`,
+        isToday: true,
+        note: `🤖 Dixon-Coles & 20B Monte Carlo + MBS Uyumu (${savedCnt}/${cToday.length} Kupon Nesine'de Kayıtlı)`
+    });
+}
 
 async function buildWorkbook() {
     const wb = new ExcelJS.Workbook();
@@ -401,9 +432,12 @@ async function buildWorkbook() {
     titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.NAVY_DARK } };
     ws1.getRow(1).height = 42;
 
+    const lastSumRow = 11 + dailySummaryList.length;
+    const lastCouponRow = Math.max(500, 4 + allCoupons.length + 50);
+
     ws1.mergeCells('A2:M2');
     const subCell = ws1.getCell('A2');
-    subCell.value = '📅 Takip Dönemi: 06.11.2026 - 30.11.2026 | 👤 Nesine Üye: 14410079556 | 🤖 7/24 Otonom Sunucu Entegrasyonu';
+    subCell.value = `📅 Takip Dönemi: 06.11.2026 - ${todayDate} | 👤 Nesine Üye: 14410079556 | 🤖 7/24 Otonom Sunucu Entegrasyonu`;
     subCell.font = { name: 'Segoe UI', size: 10, italic: true, color: { argb: '94A3B8' } };
     subCell.alignment = { horizontal: 'center', vertical: 'middle' };
     subCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.SLATE_HEADER } };
@@ -418,7 +452,7 @@ async function buildWorkbook() {
     ws1.getCell('A4').alignment = { horizontal: 'center' };
 
     ws1.mergeCells('A5:C5');
-    ws1.getCell('A5').value = { formula: '=1000 + SUM(J12:J31)' };
+    ws1.getCell('A5').value = { formula: `=1000 + SUM(J12:J${lastSumRow})` };
     ws1.getCell('A5').numFmt = '#,##0.00 "₺"';
     ws1.getCell('A5').font = { name: 'Segoe UI', size: 16, bold: true, color: { argb: COLORS.EMERALD_TEXT } };
     ws1.getCell('A5').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.CARD_BG_1 } };
@@ -438,14 +472,14 @@ async function buildWorkbook() {
     ws1.getCell('D4').alignment = { horizontal: 'center' };
 
     ws1.mergeCells('D5:F5');
-    ws1.getCell('D5').value = { formula: '=SUM(I12:I31)' };
+    ws1.getCell('D5').value = { formula: `=SUM(I12:I${lastSumRow})` };
     ws1.getCell('D5').numFmt = '#,##0.00 "₺"';
     ws1.getCell('D5').font = { name: 'Segoe UI', size: 16, bold: true, color: { argb: '1E40AF' } };
     ws1.getCell('D5').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.CARD_BG_2 } };
     ws1.getCell('D5').alignment = { horizontal: 'center' };
 
     ws1.mergeCells('D6:F6');
-    ws1.getCell('D6').value = { formula: '="Toplam Yatırılan: " & TEXT(SUM(H12:H31),"#,##0.00 ₺")' };
+    ws1.getCell('D6').value = { formula: `="Toplam Yatırılan: " & TEXT(SUM(H12:H${lastSumRow}),"#,##0.00 ₺")` };
     ws1.getCell('D6').font = { name: 'Segoe UI', size: 8, color: { argb: '64748B' } };
     ws1.getCell('D6').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.CARD_BG_2 } };
     ws1.getCell('D6').alignment = { horizontal: 'center' };
@@ -458,14 +492,14 @@ async function buildWorkbook() {
     ws1.getCell('G4').alignment = { horizontal: 'center' };
 
     ws1.mergeCells('G5:I5');
-    ws1.getCell('G5').value = { formula: '=SUM(J12:J31)' };
+    ws1.getCell('G5').value = { formula: `=SUM(J12:J${lastSumRow})` };
     ws1.getCell('G5').numFmt = '+#,##0.00 "₺";[Red]-#,##0.00 "₺";0.00 "₺"';
     ws1.getCell('G5').font = { name: 'Segoe UI', size: 16, bold: true, color: { argb: COLORS.EMERALD_TEXT } };
     ws1.getCell('G5').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.CARD_BG_3 } };
     ws1.getCell('G5').alignment = { horizontal: 'center' };
 
     ws1.mergeCells('G6:I6');
-    ws1.getCell('G6').value = { formula: '="Genel Kasa ROI: " & TEXT((SUM(J12:J31)/1000),"0.0%")' };
+    ws1.getCell('G6').value = { formula: `="Genel Kasa ROI: " & TEXT((SUM(J12:J${lastSumRow})/1000),"0.0%")` };
     ws1.getCell('G6').font = { name: 'Segoe UI', size: 8, color: { argb: '64748B' } };
     ws1.getCell('G6').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.CARD_BG_3 } };
     ws1.getCell('G6').alignment = { horizontal: 'center' };
@@ -478,14 +512,14 @@ async function buildWorkbook() {
     ws1.getCell('J4').alignment = { horizontal: 'center' };
 
     ws1.mergeCells('J5:M5');
-    ws1.getCell('J5').value = { formula: '=IF((SUM(D12:D31)+SUM(E12:E31))>0, SUM(D12:D31)/(SUM(D12:D31)+SUM(E12:E31)), 0)' };
+    ws1.getCell('J5').value = { formula: `=IF((SUM(D12:D${lastSumRow})+SUM(E12:E${lastSumRow}))>0, SUM(D12:D${lastSumRow})/(SUM(D12:D${lastSumRow})+SUM(E12:E${lastSumRow})), 0)` };
     ws1.getCell('J5').numFmt = '0.0%';
     ws1.getCell('J5').font = { name: 'Segoe UI', size: 16, bold: true, color: { argb: COLORS.AMBER_TEXT } };
     ws1.getCell('J5').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.CARD_BG_4 } };
     ws1.getCell('J5').alignment = { horizontal: 'center' };
 
     ws1.mergeCells('J6:M6');
-    ws1.getCell('J6').value = { formula: '="Tutan: " & SUM(D12:D31) & " | Yatan: " & SUM(E12:E31) & " | Bekleyen: " & SUM(F12:F31)' };
+    ws1.getCell('J6').value = { formula: `="Tutan: " & SUM(D12:D${lastSumRow}) & " | Yatan: " & SUM(E12:E${lastSumRow}) & " | Bekleyen: " & SUM(F12:F${lastSumRow})` };
     ws1.getCell('J6').font = { name: 'Segoe UI', size: 8, color: { argb: '64748B' } };
     ws1.getCell('J6').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.CARD_BG_4 } };
     ws1.getCell('J6').alignment = { horizontal: 'center' };
@@ -502,7 +536,7 @@ async function buildWorkbook() {
     });
 
     // Tablo Başlıkları
-    ws1.getCell('A9').value = '📅 GÜNLÜK KÂR / ZARAR VE PERFORMANS TABLOSU (06.11 - 30.11)';
+    ws1.getCell('A9').value = `📅 GÜNLÜK KÂR / ZARAR VE PERFORMANS TABLOSU (06.11.2026 - ${todayDate})`;
     ws1.getCell('A9').font = { name: 'Segoe UI', size: 12, bold: true, color: { argb: COLORS.NAVY_DARK } };
 
     const headers1 = [
@@ -527,13 +561,13 @@ async function buildWorkbook() {
         const row = ws1.getRow(rIdx);
         row.getCell(1).value = d.date;
         row.getCell(2).value = d.day;
-        row.getCell(3).value = { formula: `=COUNTIF('🎫 Kupon Detayları'!B$4:B$350, "${d.date}")` };
-        row.getCell(4).value = { formula: `=COUNTIFS('🎫 Kupon Detayları'!B$4:B$350, "${d.date}", '🎫 Kupon Detayları'!H$4:H$350, "✅ Kazandı")` };
-        row.getCell(5).value = { formula: `=COUNTIFS('🎫 Kupon Detayları'!B$4:B$350, "${d.date}", '🎫 Kupon Detayları'!H$4:H$350, "❌ Kaybetti")` };
-        row.getCell(6).value = { formula: `=COUNTIFS('🎫 Kupon Detayları'!B$4:B$350, "${d.date}", '🎫 Kupon Detayları'!H$4:H$350, "⏳ Beklemede")` };
+        row.getCell(3).value = { formula: `=COUNTIF('🎫 Kupon Detayları'!B$4:B$${lastCouponRow}, "${d.date}")` };
+        row.getCell(4).value = { formula: `=COUNTIFS('🎫 Kupon Detayları'!B$4:B$${lastCouponRow}, "${d.date}", '🎫 Kupon Detayları'!H$4:H$${lastCouponRow}, "✅ Kazandı")` };
+        row.getCell(5).value = { formula: `=COUNTIFS('🎫 Kupon Detayları'!B$4:B$${lastCouponRow}, "${d.date}", '🎫 Kupon Detayları'!H$4:H$${lastCouponRow}, "❌ Kaybetti")` };
+        row.getCell(6).value = { formula: `=COUNTIFS('🎫 Kupon Detayları'!B$4:B$${lastCouponRow}, "${d.date}", '🎫 Kupon Detayları'!H$4:H$${lastCouponRow}, "⏳ Beklemede")` };
         row.getCell(7).value = { formula: `=IF((D${rIdx}+E${rIdx})>0, D${rIdx}/(D${rIdx}+E${rIdx}), 0)` };
-        row.getCell(8).value = { formula: `=SUMIFS('🎫 Kupon Detayları'!G$4:G$350, '🎫 Kupon Detayları'!B$4:B$350, "${d.date}")` };
-        row.getCell(9).value = { formula: `=SUMIFS('🎫 Kupon Detayları'!I$4:I$350, '🎫 Kupon Detayları'!B$4:B$350, "${d.date}")` };
+        row.getCell(8).value = { formula: `=SUMIFS('🎫 Kupon Detayları'!G$4:G$${lastCouponRow}, '🎫 Kupon Detayları'!B$4:B$${lastCouponRow}, "${d.date}")` };
+        row.getCell(9).value = { formula: `=SUMIFS('🎫 Kupon Detayları'!I$4:I$${lastCouponRow}, '🎫 Kupon Detayları'!B$4:B$${lastCouponRow}, "${d.date}")` };
         row.getCell(10).value = { formula: `=IF(F${rIdx}=C${rIdx}, 0, I${rIdx}-H${rIdx})` };
 
         if (idx === 0) {
@@ -560,7 +594,7 @@ async function buildWorkbook() {
         row.getCell(12).numFmt = '+#,##0.00 "₺";[Red]-#,##0.00 "₺";0.00 "₺"';
         row.getCell(13).alignment = { horizontal: 'left' };
 
-        const isToday = d.date.includes('30.11');
+        const isToday = Boolean(d.isToday);
         if (isToday) {
             row.getCell(10).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.AMBER_LIGHT } };
             row.getCell(10).font = { bold: true, color: { argb: COLORS.AMBER_TEXT } };
@@ -579,7 +613,7 @@ async function buildWorkbook() {
         rIdx++;
     });
 
-    // Toplam Satırı (Satır 20)
+    // Toplam Satırı
     const totalRow = ws1.getRow(rIdx);
     totalRow.getCell(1).value = 'TOPLAM';
     totalRow.getCell(2).value = '-';
@@ -593,7 +627,7 @@ async function buildWorkbook() {
     totalRow.getCell(10).value = { formula: `=SUM(J12:J${rIdx - 1})` };
     totalRow.getCell(11).value = { formula: `=K${rIdx - 1}` };
     totalRow.getCell(12).value = { formula: `=J${rIdx}` };
-    totalRow.getCell(13).value = '🏆 06.11 - 30.11 Genel Net Durum';
+    totalRow.getCell(13).value = `🏆 06.11.2026 - ${todayDate} Genel Net Durum`;
 
     for (let c = 1; c <= 13; c++) {
         const cell = totalRow.getCell(c);
@@ -630,7 +664,7 @@ async function buildWorkbook() {
 
     ws2.mergeCells('A1:L1');
     const ws2Title = ws2.getCell('A1');
-    ws2Title.value = `🎫 06.11.2026 - 30.11.2026 İTİBARIYLA TÜM KUPONLARIN DETAY DÖKÜMÜ (${allCoupons.length} ADET)`;
+    ws2Title.value = `🎫 06.11.2026 - ${todayDate} İTİBARIYLA TÜM KUPONLARIN DETAY DÖKÜMÜ (${allCoupons.length} ADET)`;
     ws2Title.font = { name: 'Segoe UI', size: 13, bold: true, color: { argb: COLORS.WHITE } };
     ws2Title.alignment = { horizontal: 'center', vertical: 'middle' };
     ws2Title.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.NAVY_DARK } };
@@ -661,8 +695,13 @@ async function buildWorkbook() {
         row.getCell(3).value = cp.sessionName || 'Öğlen Seansı (12:00 - 18:00)';
         row.getCell(4).value = cp.title || 'Günün Kuponu';
 
-        const matchTexts = (cp.picks || []).map(p => `${p.homeTeam || ''} (${p.pickTitle || ''}: ${p.odd || ''})`).join(' | ');
-        row.getCell(5).value = matchTexts || 'Seçili bülten maçları';
+        const matchTexts = (cp.picks || []).map(p => {
+            const teams = p.awayTeam ? `${p.homeTeam || ''} - ${p.awayTeam}` : (p.homeTeam || '');
+            const mbsPart = p.mbs ? ` [MBS ${p.mbs}]` : '';
+            return `${teams} (${p.pickTitle || ''}: ${p.odd || ''}${mbsPart})`;
+        }).join(' | ');
+        const mcSuffix = cp.mcWinProbPct != null ? ` | 🎲 MC: %${cp.mcWinProbPct}` : '';
+        row.getCell(5).value = (matchTexts || 'Seçili bülten maçları') + mcSuffix;
 
         const totalOddNum = parseFloat(cp.totalOdd) || 2.50;
         row.getCell(6).value = totalOddNum;
@@ -675,7 +714,7 @@ async function buildWorkbook() {
         row.getCell(10).value = { formula: `=IF(H${kIdx}="⏳ Beklemede", 0, I${kIdx}-G${kIdx})` };
         // Formül: ROI %
         row.getCell(11).value = { formula: `=IF(H${kIdx}="⏳ Beklemede", 0, J${kIdx}/G${kIdx})` };
-        row.getCell(12).value = '✅ Nesine\'ye Kayıtlı';
+        row.getCell(12).value = cp.savedInAccount === false ? '⏳ Kayıt Bekliyor' : '✅ Nesine\'ye Kayıtlı';
 
         row.getCell(1).alignment = { horizontal: 'center' };
         row.getCell(2).alignment = { horizontal: 'center' };
@@ -755,13 +794,13 @@ async function buildWorkbook() {
 
     ws3.mergeCells('A1:H1');
     const ws3Title = ws3.getCell('A1');
-    ws3Title.value = '📈 SEANS VE KUPON TÜRÜ BAZLI BAŞARI ANALİZİ (06.11 - 30.11)';
+    ws3Title.value = `📈 SEANS VE KUPON TÜRÜ BAZLI BAŞARI ANALİZİ (06.11.2026 - ${todayDate})`;
     ws3Title.font = { name: 'Segoe UI', size: 13, bold: true, color: { argb: COLORS.WHITE } };
     ws3Title.alignment = { horizontal: 'center', vertical: 'middle' };
     ws3Title.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.NAVY_DARK } };
     ws3.getRow(1).height = 35;
 
-    ws3.getCell('A3').value = '⏰ SEANS BAZLI PERFORMANS (06.11 - 30.11)';
+    ws3.getCell('A3').value = `⏰ SEANS BAZLI PERFORMANS (06.11.2026 - ${todayDate})`;
     ws3.getCell('A3').font = { name: 'Segoe UI', size: 11, bold: true, color: { argb: COLORS.NAVY_DARK } };
 
     const seansHeaders = ['Seans Adı', 'Saat Aralığı', 'Kupon Sayısı', 'Tutan', 'Başarı %', 'Yatırılan (₺)', 'Kazanılan (₺)', 'Net Kâr (₺)'];
@@ -785,11 +824,11 @@ async function buildWorkbook() {
         const row = ws3.getRow(5 + idx);
         row.getCell(1).value = s.name;
         row.getCell(2).value = s.time;
-        row.getCell(3).value = { formula: `=COUNTIF('🎫 Kupon Detayları'!C4:C350, "${s.kw}")` };
-        row.getCell(4).value = { formula: `=COUNTIFS('🎫 Kupon Detayları'!C4:C350, "${s.kw}", '🎫 Kupon Detayları'!H4:H350, "✅ Kazandı")` };
+        row.getCell(3).value = { formula: `=COUNTIF('🎫 Kupon Detayları'!C4:C${lastCouponRow}, "${s.kw}")` };
+        row.getCell(4).value = { formula: `=COUNTIFS('🎫 Kupon Detayları'!C4:C${lastCouponRow}, "${s.kw}", '🎫 Kupon Detayları'!H4:H${lastCouponRow}, "✅ Kazandı")` };
         row.getCell(5).value = { formula: `=IF(C${5 + idx}>0, D${5 + idx}/C${5 + idx}, 0)` };
-        row.getCell(6).value = { formula: `=SUMIF('🎫 Kupon Detayları'!C4:C350, "${s.kw}", '🎫 Kupon Detayları'!G4:G350)` };
-        row.getCell(7).value = { formula: `=SUMIF('🎫 Kupon Detayları'!C4:C350, "${s.kw}", '🎫 Kupon Detayları'!I4:I350)` };
+        row.getCell(6).value = { formula: `=SUMIF('🎫 Kupon Detayları'!C4:C${lastCouponRow}, "${s.kw}", '🎫 Kupon Detayları'!G4:G${lastCouponRow})` };
+        row.getCell(7).value = { formula: `=SUMIF('🎫 Kupon Detayları'!C4:C${lastCouponRow}, "${s.kw}", '🎫 Kupon Detayları'!I4:I${lastCouponRow})` };
         row.getCell(8).value = { formula: `=G${5 + idx}-F${5 + idx}` };
 
         row.getCell(1).alignment = { horizontal: 'left' };
@@ -863,7 +902,7 @@ async function buildWorkbook() {
     ];
 
     await wb.xlsx.writeFile(OUTPUT_FILE);
-    console.log('✅ EXCEL DOSYASI BAŞARIYLA GÜNCELLENDİ (06.11 - 30.11)!');
+    console.log(`✅ EXCEL DOSYASI BAŞARIYLA GÜNCELLENDİ (06.11.2026 - ${todayDate})!`);
     console.log(`📁 Dosya: ${OUTPUT_FILE}`);
 }
 

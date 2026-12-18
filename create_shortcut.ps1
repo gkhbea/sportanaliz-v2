@@ -53,4 +53,15 @@ if (Test-Path $serverBat) {
     $serverShortcut.Save()
 }
 
+# 4. Tek Tık Tüm Sistemi Başlatıcı Masaüstü Kısayolu
+$tekTikBat = Join-Path $targetDir "TEK_TIK_BASLAT.bat"
+if (Test-Path $tekTikBat) {
+    $tekTikShortcut = $ws.CreateShortcut((Join-Path $desktop "SportAnaliz TEK TIK.lnk"))
+    $tekTikShortcut.TargetPath = $tekTikBat
+    $tekTikShortcut.WorkingDirectory = $targetDir
+    $tekTikShortcut.IconLocation = "$iconFile,0"
+    $tekTikShortcut.Description = "SportAnaliz Pro - Tek Tıkla Sunucu, Veri Senkronu ve Site Başlatıcı"
+    $tekTikShortcut.Save()
+}
+
 Write-Host "✅ Masaüstü kısayolları başarıyla güncellendi: $desktop\SportAnaliz Pro.lnk"

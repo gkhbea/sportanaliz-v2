@@ -109,14 +109,36 @@ const EditorEngine = {
         const BilyonerRef = (typeof window !== "undefined" && window.BilyonerService) || (typeof require !== "undefined" ? require("../services/bilyonerService.js") : null);
         if (BilyonerRef) {
             const bilyonerAnalysis = (BilyonerRef && typeof BilyonerRef.getTribunInsight === "function") ? BilyonerRef.getTribunInsight(match, analysis) : null;
-            if (bilyonerAnalysis) { expertPicks.push({}); }
+            if (bilyonerAnalysis && (bilyonerAnalysis.pick || bilyonerAnalysis.author)) {
+                expertPicks.push({
+                    source: 'Bilyoner.com',
+                    badge: '🟢 Bilyoner',
+                    name: bilyonerAnalysis.author || 'Bilyoner Tribün',
+                    title: bilyonerAnalysis.title || 'Tribün Analizi',
+                    market: bilyonerAnalysis.market || 'Maç Bahsi',
+                    pick: bilyonerAnalysis.pick || '—',
+                    odd: bilyonerAnalysis.odd || null,
+                    type: 'bilyoner'
+                });
+            }
         }
 
         // 4. 🔴 İddaa.com Risk Masası & Trend Raporu
         const IddaaRef = (typeof window !== "undefined" && window.IddaaService) || (typeof require !== "undefined" ? require("../services/iddaaService.js") : null);
         if (IddaaRef) {
             const iddaaInsight = (IddaaRef && typeof IddaaRef.getRiskDeskInsight === "function") ? IddaaRef.getRiskDeskInsight(match, analysis) : null;
-            if (iddaaInsight) { expertPicks.push({}); }
+            if (iddaaInsight && (iddaaInsight.pick || iddaaInsight.author)) {
+                expertPicks.push({
+                    source: 'İddaa.com',
+                    badge: '🔴 İddaa',
+                    name: iddaaInsight.author || 'İddaa Risk Masası',
+                    title: iddaaInsight.title || 'Trend Raporu',
+                    market: iddaaInsight.market || 'Maç Bahsi',
+                    pick: iddaaInsight.pick || '—',
+                    odd: iddaaInsight.odd || null,
+                    type: 'iddaa'
+                });
+            }
         }
 
         return {
@@ -184,12 +206,22 @@ const EditorEngine = {
         const fhmr = fh.matchResult || {};
         const fhou = fh.overUnder || {};
 
+        const SimRef = (typeof window !== 'undefined' && window.SimulationEngine)
+            || (typeof global !== 'undefined' && global.SimulationEngine)
+            || (typeof require !== 'undefined' ? require('./simulationEngine.js') : null);
+        const simModel = SimRef && typeof SimRef.buildModel === 'function' ? SimRef.buildModel(odds) : null;
+
         // Helper: aday ekle
         const addCandidate = (marketCode, title, shortPick, prob, odd, category = 'genel') => {
             if (!prob || prob <= 0) return;
+            // Nesine'ye kaydedilecek kuponlarda uydurma (olasılıktan türetilmiş) oran KULLANILMAZ
+            if (globalThis.__REQUIRE_REAL_ODDS && !(odd && odd > 1.05)) return;
             const validOdd = (odd && odd > 1.05) ? parseFloat(odd) : +(100 / Math.max(prob, 10)).toFixed(2);
+            const normCode = SimRef ? SimRef.normalizeMarketCode(marketCode) : marketCode;
+            const simEval = (SimRef && simModel) ? SimRef.evaluatePick(simModel, normCode, validOdd, match) : null;
+            const calibratedProb = simEval ? +(simEval.simProbPct * 0.75 + prob * 0.25).toFixed(1) : Math.round(prob * 10) / 10;
             const impliedProb = +(100 / validOdd).toFixed(1);
-            const valueEdge = +(prob - impliedProb).toFixed(1);
+            const valueEdge = simEval ? simEval.edgePct : +(calibratedProb - impliedProb).toFixed(1);
 
             // 4 Platform Yorumcu Desteği Bonusu
             let commentatorBonus = 0;
@@ -206,7 +238,7 @@ const EditorEngine = {
             const cappedValueEdge = Math.min(12, Math.max(0, valueEdge));
 
             // Temel güven olasılık ağırlıklıdır (olasılık %75 ise baz 52.5 puan)
-            let baseConfidence = prob * 0.70;
+            let baseConfidence = calibratedProb * 0.70;
 
             // Eğer oran sürpriz/yüksekse (> 3.20) temel güveni sınırla
             if (validOdd > 3.20) {
@@ -220,9 +252,12 @@ const EditorEngine = {
             else if (validOdd > 2.15 && validOdd <= 2.80) oddAttractiveness = 5;
 
             let confidenceScore = Math.round(baseConfidence + (cappedValueEdge * 1.0) + oddAttractiveness + commentatorBonus);
+            if (simEval && typeof simEval.qualityScore === 'number') {
+                confidenceScore = Math.round(confidenceScore * 0.4 + simEval.qualityScore * 0.6);
+            }
 
             // Gerçekçilik kuralı: Olasılığı %55'in altındaki bir tahmine %60+ güven verilemez!
-            if (prob < 55) {
+            if (calibratedProb < 55) {
                 confidenceScore = Math.min(confidenceScore, 52);
             }
             if (validOdd > 3.00) {
@@ -235,7 +270,13 @@ const EditorEngine = {
                 marketCode,
                 title,
                 shortPick,
-                probability: Math.round(prob * 10) / 10,
+                probability: calibratedProb,
+                simProb: simEval ? simEval.simProbPct : calibratedProb,
+                fairOdd: simEval ? simEval.fairOdd : +(100 / Math.max(calibratedProb, 10)).toFixed(2),
+                edgePct: simEval ? simEval.edgePct : valueEdge,
+                evPct: simEval ? simEval.evPct : +(((calibratedProb / 100) * validOdd - 1) * 100).toFixed(1),
+                qualityScore: simEval ? simEval.qualityScore : confidenceScore,
+                mbs: simEval ? simEval.mbs : Number(match?.odds?.marketMbs?.[normCode] || match?.odds?.mbs || match?.mbs || 3),
                 odd: validOdd,
                 impliedProbability: impliedProb,
                 valueEdge,
@@ -253,13 +294,13 @@ const EditorEngine = {
         // Çifte Şans
         if (mr.home && mr.draw) {
             const cs1xProb = Math.min(96, mr.home + mr.draw);
-            const cs1xOdd = odds.home ? +(1 / (1 / odds.home + 1 / (odds.draw || 3.2))).toFixed(2) : 1.25;
-            addCandidate('CS1X', 'Çifte Şans 1-X', `${analysis.homeTeam} Yenilmez`, cs1xProb, Math.max(1.12, cs1xOdd), 'guvenli');
+            const cs1xOdd = odds.cs1X > 1 ? odds.cs1X : (odds.home ? +(1 / (1 / odds.home + 1 / (odds.draw || 3.2))).toFixed(2) : (globalThis.__REQUIRE_REAL_ODDS ? 0 : 1.25));
+            addCandidate('CS1X', 'Çifte Şans 1-X', `${analysis.homeTeam} Yenilmez`, cs1xProb, cs1xOdd ? Math.max(1.12, cs1xOdd) : 0, 'guvenli');
         }
         if (mr.away && mr.draw) {
             const csx2Prob = Math.min(96, mr.away + mr.draw);
-            const csx2Odd = odds.away ? +(1 / (1 / odds.away + 1 / (odds.draw || 3.2))).toFixed(2) : 1.35;
-            addCandidate('CSX2', 'Çifte Şans X-2', `${analysis.awayTeam} Yenilmez`, csx2Prob, Math.max(1.12, csx2Odd), 'guvenli');
+            const csx2Odd = odds.csX2 > 1 ? odds.csX2 : (odds.away ? +(1 / (1 / odds.away + 1 / (odds.draw || 3.2))).toFixed(2) : (globalThis.__REQUIRE_REAL_ODDS ? 0 : 1.35));
+            addCandidate('CSX2', 'Çifte Şans X-2', `${analysis.awayTeam} Yenilmez`, csx2Prob, csx2Odd ? Math.max(1.12, csx2Odd) : 0, 'guvenli');
         }
 
         // Toplam beklenen gol (xG) ve oran göstergeleri
@@ -275,7 +316,7 @@ const EditorEngine = {
 
         // Alt / Üst 3.5 (Özellikle 0-0, 1-0, 0-1, 1-1, 2-0 gibi maçlarda son derece güvenli)
         if (ou[3.5]) {
-            addCandidate('3.5ALT', '3.5 Gol Alt', '3.5 ALT', ou[3.5].under, odds.under35 || (odds.under25 ? +(odds.under25 * 0.72).toFixed(2) : 1.25), 'guvenli');
+            addCandidate('3.5ALT', '3.5 Gol Alt', '3.5 ALT', ou[3.5].under, odds.under35 || (odds.under25 && !globalThis.__REQUIRE_REAL_ODDS ? +(odds.under25 * 0.72).toFixed(2) : (globalThis.__REQUIRE_REAL_ODDS ? 0 : 1.25)), 'guvenli');
         }
 
         // Alt / Üst 1.5 — KULLANICI KURALI: "1.5 üstü çok olmuyor maçlar bunlara dikkat et"
@@ -283,7 +324,7 @@ const EditorEngine = {
         // Yalnızca her iki takımın da belirgin golcü olduğu, toplam xG >= 2.55 ve 2.5 Üst ihtimali %58+ olan gerçek gollü maçlarda değerlendir!
         if (ou[1.5]) {
             if (isHighScoringMatch) {
-                addCandidate('1.5UST', '1.5 Gol Üst', '1.5 ÜST', ou[1.5].over, odds.over15 || (odds.over25 ? +(odds.over25 * 0.75).toFixed(2) : 1.25), 'gol');
+                addCandidate('1.5UST', '1.5 Gol Üst', '1.5 ÜST', ou[1.5].over, odds.over15 || (globalThis.__REQUIRE_REAL_ODDS ? 0 : (odds.over25 ? +(odds.over25 * 0.75).toFixed(2) : 1.25)), 'gol');
             } else {
                 if (ou[1.5].under >= 28) {
                     addCandidate('1.5ALT', '1.5 Gol Alt', '1.5 ALT', ou[1.5].under, odds.under15 || 2.75, 'surpriz');

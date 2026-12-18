@@ -253,14 +253,30 @@ async function executeDailyPipeline(reason = 'Her Gece 00:15 Otonom Zamanlayıc�
             }
         } catch (e) {}
 
-        const overallSuccess = Boolean(syncSuccess && addSuccess && savedCount > 0);
+        // 3. Masaüstü Excel takip tablosunu güncelle (dosya Excel'de açık kilitliyse boru hattını bozmasın)
+        try {
+            const excelScript = path.join(__dirname, 'generate_excel_tracker.js');
+            if (fs.existsSync(excelScript)) {
+                const excelOk = await runSpawnWithTimeout('node', [excelScript], { cwd: ROOT_DIR }, 30000, 'Excel');
+                if (!excelOk) {
+                    log('⚠️ Masaüstü Excel takip dosyası güncellenemedi (dosya açık olabilir).');
+                }
+            }
+        } catch (excelErr) {
+            log(`⚠️ Excel güncelleme uyarısı: ${excelErr.message}`);
+        }
+
+        const overallSuccess = Boolean(syncSuccess && addSuccess && savedCount > 0 && savedCount === totalCoupons);
+        const partialSuccess = Boolean(!overallSuccess && savedCount > 0);
         const elapsedSec = ((Date.now() - startTime) / 1000).toFixed(1);
         const state = getState();
         state.lastRunDate = today;
         state.lastRunTime = new Date().toLocaleTimeString('tr-TR');
         state.lastRunStatus = overallSuccess
             ? `BAŞARILI (${savedCount}/${totalCoupons} kupon)`
-            : 'BAŞARISIZ (Giriş/Kupon Hatası)';
+            : (partialSuccess
+                ? `KISMİ (${savedCount}/${totalCoupons} kupon kaydedildi)`
+                : 'BAŞARISIZ (Giriş/Kupon Hatası)');
         state.history = state.history || [];
         state.history.unshift({
             date: today,
@@ -374,11 +390,13 @@ const server = http.createServer((req, res) => {
     coupons.forEach(c => {
         let picksHtml = '';
         (c.picks || []).forEach(p => {
+            const simBadge = p.simProb != null ? `<span style="color:#38BDF8;font-size:11px;margin-left:8px;">🎲 Sim: %${p.simProb} · Adil: ${p.fairOdd || '-'} · MBS ${p.mbs || 3}</span>` : '';
             picksHtml += `
                 <div style="background:#1E293B;padding:8px 12px;border-radius:6px;margin-bottom:6px;font-size:13px;display:flex;justify-content:space-between;align-items:center;">
                     <div>
                         <b>${p.timeStr || ''}</b> ${p.homeTeam} - ${p.awayTeam} 
                         <span style="color:#10B981;font-weight:bold;margin-left:8px;">${p.pickTitle}</span>
+                        ${simBadge}
                         ${p.siteReview ? `<div style="color:#94A3B8;font-size:11px;margin-top:2px;">✍️ ${p.siteReview}</div>` : ''}
                     </div>
                     <div style="background:#334155;color:#F59E0B;padding:3px 8px;border-radius:4px;font-weight:bold;">${p.odd}</div>
@@ -386,12 +404,15 @@ const server = http.createServer((req, res) => {
             `;
         });
 
+        const simSummary = c.simulation ? `<span style="background:rgba(56,189,248,0.15);border:1px solid #38BDF8;color:#38BDF8;font-size:11px;font-weight:bold;padding:3px 8px;border-radius:4px;margin-left:8px;">🎲 MC Sim: %${c.simulation.mcWinProbPct} (${c.picks?.length || 0} Maç)</span>` : '';
+
         couponCardsHtml += `
             <div style="background:#0F172A;border:1px solid #334155;border-radius:10px;padding:16px;margin-bottom:14px;box-shadow:0 4px 12px rgba(0,0,0,0.3);">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;border-bottom:1px solid #1E293B;padding-bottom:8px;">
                     <div>
                         <span style="background:#3B82F6;color:#fff;font-size:11px;font-weight:bold;padding:3px 8px;border-radius:4px;margin-right:8px;">${c.sessionName || 'Seans'}</span>
                         <b style="font-size:15px;color:#F8FAFC;">${c.title}</b>
+                        ${simSummary}
                     </div>
                     <div style="font-size:15px;color:#10B981;font-weight:bold;">Toplam Oran: ${c.totalOdd}</div>
                 </div>
@@ -450,7 +471,7 @@ const server = http.createServer((req, res) => {
                 </div>
                 <div class="card">
                     <div class="card-title">📊 Son İşlem Durumu</div>
-                    <div class="card-value" style="color: ${String(state.lastRunStatus || '').includes('BAŞARILI') ? '#10B981' : '#EF4444'}; font-size: 16px;">${state.lastRunStatus}</div>
+                    <div class="card-value" style="color: ${String(state.lastRunStatus || '').includes('BAŞARILI') ? '#10B981' : (String(state.lastRunStatus || '').includes('KISMİ') ? '#F59E0B' : '#EF4444')}; font-size: 16px;">${state.lastRunStatus}</div>
                 </div>
             </div>
 

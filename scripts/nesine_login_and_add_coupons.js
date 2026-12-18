@@ -362,7 +362,7 @@ app.whenReady().then(async () => {
                         } catch(e) {}
                     };
 
-                    // 1. Önceki kuponu temizle (Temiz kupon başlangıcı)
+                    // 1. Önceki kuponu temizle (React İDDAA KUPONUM cancelBtn + legacy fallback)
                     const clearCoupon = async () => {
                         autoAcceptAll();
                         document.querySelectorAll('.modal-backdrop').forEach(el => el.remove());
@@ -371,6 +371,18 @@ app.whenReady().then(async () => {
                             m.classList.remove('show', 'in');
                         });
                         document.body.classList.remove('modal-open');
+
+                        const cancelBtn = document.querySelector('button[data-testid="cancelBtn"], button[title="İPTAL"]');
+                        if (cancelBtn && cancelBtn.offsetParent !== null) {
+                            try { cancelBtn.click(); } catch(e){}
+                            await new Promise(r => setTimeout(r, 500));
+                            const confirmBtn = Array.from(document.querySelectorAll('button')).find(b => b.offsetParent !== null && /^(evet|tamam|onayla|sil)$/i.test((b.innerText || '').trim()));
+                            if (confirmBtn) {
+                                try { confirmBtn.click(); } catch(e){}
+                                await new Promise(r => setTimeout(r, 400));
+                            }
+                            return;
+                        }
 
                         try {
                             if (window.CouponManager && typeof window.CouponManager.cancel === 'function') {
@@ -424,6 +436,11 @@ app.whenReady().then(async () => {
                                 continue;
                             }
 
+                            // Maç satırındaki canlı 1/2/3/4 MBS değerini oku
+                            const mbsEl = matchRow.querySelector('[data-test-id="event_mbs"]');
+                            const rawMbsVal = mbsEl ? parseInt(mbsEl.getAttribute('data-test-mbs-value') || mbsEl.innerText.trim(), 10) : 4;
+                            const liveMbs = (rawMbsVal >= 1 && rawMbsVal <= 4) ? rawMbsVal : 4;
+
                             // Maç satırını ekrana ortala ve bekle (acele etme)
                             matchRow.scrollIntoView({ block: 'center' });
                             await new Promise(r => setTimeout(r, 700));
@@ -459,16 +476,21 @@ app.whenReady().then(async () => {
                                 if (moreTrigger) {
                                     const beforeDrawerBtns = new Set(Array.from(document.querySelectorAll('button[data-testid^="odd_"]')));
                                     try { moreTrigger.click(); } catch (e) {}
-                                    await new Promise(r => setTimeout(r, 900));
-                                    const newDrawerBtns = Array.from(document.querySelectorAll('button[data-testid^="odd_"]')).filter(b => !beforeDrawerBtns.has(b) && isNumericOddBtn(b));
+                                    // Panel verisi API'den gelip çizilene kadar bekle (en fazla 10 sn)
+                                    let newDrawerBtns = [];
+                                    for (let w = 0; w < 50; w++) {
+                                        await new Promise(r => setTimeout(r, 200));
+                                        newDrawerBtns = Array.from(document.querySelectorAll('button[data-testid^="odd_"]')).filter(b => !beforeDrawerBtns.has(b) && isNumericOddBtn(b) && !/^odd_(Maç Sonucu|2,5 Gol|Handikaplı Maç Sonucu|Çifte Şans|Karş\. Gol)_/.test(b.getAttribute('data-testid') || ''));
+                                        if (newDrawerBtns.length > 0) break;
+                                    }
                                     const drawerSearchList = newDrawerBtns.length > 0 ? newDrawerBtns : Array.from(document.querySelectorAll('button[data-testid^="odd_"]')).filter(b => !matchRow.contains(b) && isNumericOddBtn(b));
 
                                     const drawerTestIds = ({
-                                        '1.5UST': ['odd_1,5 Gol_Üst', 'odd_Toplam Gol 1,5_Üst', 'odd_1.5 Gol Alt/Üst_Üst'],
-                                        'OVER_15': ['odd_1,5 Gol_Üst', 'odd_Toplam Gol 1,5_Üst'],
-                                        '1.5ALT': ['odd_1,5 Gol_Alt', 'odd_Toplam Gol 1,5_Alt'],
-                                        '3.5ALT': ['odd_3,5 Gol_Alt', 'odd_Toplam Gol 3,5_Alt'],
-                                        '3.5UST': ['odd_3,5 Gol_Üst', 'odd_Toplam Gol 3,5_Üst'],
+                                        '1.5UST': ['odd_1,5 Gol_Üst', 'odd_1,5 Alt/Üst_Üst', 'odd_Toplam Gol 1,5_Üst', 'odd_1.5 Gol Alt/Üst_Üst'],
+                                        'OVER_15': ['odd_1,5 Gol_Üst', 'odd_1,5 Alt/Üst_Üst', 'odd_Toplam Gol 1,5_Üst'],
+                                        '1.5ALT': ['odd_1,5 Gol_Alt', 'odd_1,5 Alt/Üst_Alt', 'odd_Toplam Gol 1,5_Alt'],
+                                        '3.5ALT': ['odd_3,5 Gol_Alt', 'odd_3,5 Alt/Üst_Alt', 'odd_Toplam Gol 3,5_Alt'],
+                                        '3.5UST': ['odd_3,5 Gol_Üst', 'odd_3,5 Alt/Üst_Üst', 'odd_Toplam Gol 3,5_Üst'],
                                         'IY0.5UST': ['odd_1. Yarı 0,5 Gol_Üst', 'odd_İlk Yarı 0,5 Gol_Üst', 'odd_1.Y. 0,5 Gol_Üst'],
                                         'HT_05_OVER': ['odd_1. Yarı 0,5 Gol_Üst', 'odd_İlk Yarı 0,5 Gol_Üst', 'odd_1.Y. 0,5 Gol_Üst'],
                                         'IY1': ['odd_1. Yarı Sonucu_1', 'odd_İlk Yarı Sonucu_1'],
@@ -529,12 +551,20 @@ app.whenReady().then(async () => {
 
                                     // Çekmeceyi kapat (bir sonraki maçla çakışmayı önle)
                                     if (targetBtn) {
+                                        const liveOddVal = parseFloat((targetBtn.innerText || '').trim());
+                                        if (isNaN(liveOddVal) || liveOddVal < 1.15) {
+                                            console.warn('Canlı oran 1.15 altında veya geçersiz, atlandı: ' + matchCode + ' (' + targetBtn.innerText.trim() + ')');
+                                            try { moreTrigger.click(); } catch (e) {}
+                                            targetBtn = null;
+                                            continue;
+                                        }
                                         targetBtn.click();
                                         added = true;
                                         selectedPicks.push({
                                             title: (pick.homeTeam || '') + ' - ' + (pick.awayTeam || ''),
                                             code: matchCode,
-                                            odd: targetBtn.innerText.trim()
+                                            odd: targetBtn.innerText.trim(),
+                                            liveMbs
                                         });
                                         await new Promise(r => setTimeout(r, 900));
                                         try { moreTrigger.click(); } catch (e) {}
@@ -548,15 +578,23 @@ app.whenReady().then(async () => {
                             }
                             
                             if (!targetBtn) {
-                                console.warn('Hedef market butonu bulunamadı veya kapalı, yanlış bahis basılmamak için atlandı: ' + matchCode + ' [' + mCode + ']');
+                                if (!added) {
+                                    console.warn('Hedef market butonu bulunamadı veya kapalı, yanlış bahis basılmamak için atlandı: ' + matchCode + ' [' + mCode + ']');
+                                }
                             }
-                                                        if (targetBtn) {
+                            if (targetBtn) {
+                                const liveOddVal = parseFloat((targetBtn.innerText || '').trim());
+                                if (isNaN(liveOddVal) || liveOddVal < 1.15) {
+                                    console.warn('Canlı oran 1.15 altında veya geçersiz, atlandı: ' + matchCode + ' (' + targetBtn.innerText.trim() + ')');
+                                    continue;
+                                }
                                 targetBtn.click();
                                 added = true;
                                 selectedPicks.push({
                                     title: (pick.homeTeam || '') + ' - ' + (pick.awayTeam || ''),
                                     code: matchCode,
-                                    odd: targetBtn.innerText.trim()
+                                    odd: targetBtn.innerText.trim(),
+                                    liveMbs
                                 });
                                 // Acele etme, Nesine React UI kupona eklesin
                                 await new Promise(r => setTimeout(r, 1200));
@@ -565,114 +603,114 @@ app.whenReady().then(async () => {
                         }
                     }
 
-                    // Yedek kör maç seçimi kaldırıldı: geçerli bahis seçilemediyse boş/rastgele kupon kaydetme
-                    if (selectedPicks.length === 0) {
+                    // Eksik kupon veya canlı MBS (1/2/3/4) yetersizse kuponu kesinlikle kaydetme
+                    const maxLiveMbs = selectedPicks.length > 0 ? Math.max(...selectedPicks.map(p => p.liveMbs || 4)) : 1;
+                    if (selectedPicks.length === 0 || selectedPicks.length < couponPicks.length || selectedPicks.length < maxLiveMbs) {
+                        console.warn('Kupon eksik veya MBS yetersiz (' + selectedPicks.length + '/' + couponPicks.length + ', maks MBS: ' + maxLiveMbs + '), kaydedilmeyecek.');
+                        await clearCoupon();
                         return {
-                            selectedCount: 0,
-                            selectedOdds: [],
+                            selectedCount: selectedPicks.length,
+                            selectedOdds: selectedPicks,
                             couponName: nesineCouponName,
-                            nameSaved: false
+                            nameSaved: false,
+                            incomplete: true,
+                            maxLiveMbs
                         };
                     }
 
-                    // 3. Kupon Kaydet Modalını Aç (Floppy disk butonu veya CouponManager.OpenSaveCouponPopup)
+                    // 3. Kupon Kaydet Modalını Aç (React İDDAA KUPONUM saveBtn -> #basket-coupon-name)
                     autoAcceptAll();
-                    let modalOpened = false;
-                    try {
-                        if (window.CouponManager && typeof window.CouponManager.OpenSaveCouponPopup === 'function') {
-                            window.CouponManager.OpenSaveCouponPopup();
-                            modalOpened = true;
-                        }
-                    } catch(e){}
-
-                    const saveIcon = document.querySelector('.saveBtn, .optionButtons.saveBtn, i.ni-save, [title="KAYDET"], [onclick*="OpenSaveCouponPopup"]');
-                    if (saveIcon) {
-                        const btn = saveIcon.closest('div, button, a') || saveIcon;
-                        try { btn.click(); modalOpened = true; } catch(e){}
+                    const saveTrigger = document.querySelector('button[data-testid="saveBtn"], button[title="KAYDET"], .saveBtn, i.ni-save');
+                    if (saveTrigger) {
+                        const btn = saveTrigger.closest('button, a, div') || saveTrigger;
+                        try { btn.click(); } catch(e){}
+                    } else {
+                        try {
+                            if (window.CouponManager && typeof window.CouponManager.OpenSaveCouponPopup === 'function') {
+                                window.CouponManager.OpenSaveCouponPopup();
+                            }
+                        } catch(e){}
                     }
 
-                    await new Promise(r => setTimeout(r, 1200));
-                    autoAcceptAll();
+                    await new Promise(r => setTimeout(r, 900));
 
-                    // 4. Kupon Adını Yaz
-                    let nameInput = null;
+                    // 4. Sadece gerçekten görünür olan kupon adı girişini bekle (#basket-coupon-name)
+                    const isVis = (el) => !!(el && el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden' && el.getBoundingClientRect().height > 10);
+                    let visibleNameInput = null;
                     for (let w = 0; w < 30; w++) {
-                        nameInput = document.querySelector('#coupon-name, input.coupon-name-input, input[name="coupon-name"]');
-                        if (nameInput && nameInput.offsetParent !== null) break;
-                        await new Promise(r => setTimeout(r, 100));
+                        const cand = document.getElementById('basket-coupon-name')
+                            || Array.from(document.querySelectorAll('#coupon-name, input.coupon-name-input, input[name="coupon-name"]')).find(isVis);
+                        if (isVis(cand)) {
+                            visibleNameInput = cand;
+                            break;
+                        }
+                        await new Promise(r => setTimeout(r, 150));
                     }
 
                     let nameSaved = false;
-                    if (nameInput) {
-                        nameInput.focus();
-                        nameInput.value = '';
+                    if (visibleNameInput) {
+                        visibleNameInput.focus();
                         const safeName = nesineCouponName.slice(0, 20);
                         const nativeInputValueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
                         if (nativeInputValueSetter) {
-                            nativeInputValueSetter.call(nameInput, safeName);
+                            nativeInputValueSetter.call(visibleNameInput, safeName);
                         } else {
-                            nameInput.value = safeName;
+                            visibleNameInput.value = safeName;
                         }
-                        nameInput.dispatchEvent(new Event('input', { bubbles: true }));
-                        nameInput.dispatchEvent(new Event('change', { bubbles: true }));
-                        nameInput.dispatchEvent(new Event('keyup', { bubbles: true }));
-                        nameInput.dispatchEvent(new Event('blur', { bubbles: true }));
-                        await new Promise(r => setTimeout(r, 600));
+                        visibleNameInput.dispatchEvent(new Event('input', { bubbles: true }));
+                        visibleNameInput.dispatchEvent(new Event('change', { bubbles: true }));
+                        await new Promise(r => setTimeout(r, 500));
 
-                        // 5. "Tamam" Butonuna Bas (#saveCouponName)
-                        const saveBtn = document.getElementById('saveCouponName') ||
-                                        document.querySelector('#mod-give-coupon-name-step1 #saveCouponName, #mod-give-coupon-name-step1 button.btn-primary');
-                        if (saveBtn) {
-                            if (window.$) {
-                                try { window.$(saveBtn).trigger('click'); } catch(e){}
-                            }
-                            try { saveBtn.click(); } catch(e){}
-                            nameSaved = true;
-                        } else {
-                            const allBtns = Array.from(document.querySelectorAll('#mod-give-coupon-name-step1 button, .modal button'));
-                            const tamamBtn = allBtns.find(b => b.innerText.trim().includes('Tamam') || b.innerText.trim().includes('Kaydet'));
-                            if (tamamBtn) {
-                                if (window.$) {
-                                    try { window.$(tamamBtn).trigger('click'); } catch(e){}
+                        // 5. Modal konteynerini bul ve "Tamam" butonuna bas
+                        let modalBox = visibleNameInput.parentElement;
+                        while (modalBox && modalBox.parentElement && !(modalBox.innerText || '').includes('Tamam')) {
+                            modalBox = modalBox.parentElement;
+                        }
+                        const tamamBtn = modalBox
+                            ? Array.from(modalBox.querySelectorAll('button')).find(b => isVis(b) && /^(tamam|kaydet)$/i.test((b.innerText || '').trim()))
+                            : document.getElementById('saveCouponName');
+
+                        if (tamamBtn) {
+                            try { tamamBtn.click(); } catch(e){}
+                            // 6. Gerçek kayıt onayını bekle ("Kuponunuz Başarıyla Kaydedilmiştir" veya inputun kapanması)
+                            for (let s2 = 0; s2 < 30; s2++) {
+                                await new Promise(r => setTimeout(r, 200));
+                                const boxTxt = modalBox ? (modalBox.innerText || '') : (document.body.innerText || '');
+                                if (/başarıyla kaydedilmiştir|kupon adı kaydedilmiştir/i.test(boxTxt)) {
+                                    nameSaved = true;
+                                    break;
                                 }
-                                try { tamamBtn.click(); } catch(e){}
-                                nameSaved = true;
-                            }
-                        }
-
-                        // 6. Step 2 "Kupon adı kaydedilmiştir" Modalında Tamam de
-                        await new Promise(r => setTimeout(r, 1200));
-                        for (let s2 = 0; s2 < 25; s2++) {
-                            const step2 = document.getElementById('mod-give-coupon-name-step2');
-                            if (step2 && (step2.classList.contains('show') || step2.style.display !== 'none' || step2.offsetHeight > 0)) {
-                                const okBtn = step2.querySelector('button, [data-id="btnOk"], .btn-close');
-                                if (okBtn) {
-                                    if (window.$) {
-                                        try { window.$(okBtn).trigger('click'); } catch(e){}
-                                    }
-                                    try { okBtn.click(); } catch(e){}
-                                    await new Promise(r => setTimeout(r, 400));
+                                if (!isVis(document.getElementById('basket-coupon-name')) && !/geçerli|hata|rakam/i.test(boxTxt)) {
+                                    nameSaved = true;
                                     break;
                                 }
                             }
-                            autoAcceptAll();
-                            await new Promise(r => setTimeout(r, 150));
                         }
 
-                        // Tüm backdrop ve açık modalları güvenlice temizle
-                        document.querySelectorAll('.modal-backdrop').forEach(el => el.remove());
-                        document.querySelectorAll('.modal.show, .modal[style*="display: block"]').forEach(m => {
-                            m.style.display = 'none';
-                            m.classList.remove('show', 'in');
-                        });
-                        document.body.classList.remove('modal-open');
+                        // 7. "Bültene Geri Dön" veya modal kapat butonuna bas
+                        await new Promise(r => setTimeout(r, 400));
+                        const closeOrBackBtn = (modalBox ? Array.from(modalBox.querySelectorAll('button, a')) : Array.from(document.querySelectorAll('button, a')))
+                            .find(b => isVis(b) && /bültene geri dön|tamam|kapat/i.test((b.innerText || b.getAttribute('aria-label') || '').trim()));
+                        if (closeOrBackBtn) {
+                            try { closeOrBackBtn.click(); } catch(e){}
+                            await new Promise(r => setTimeout(r, 400));
+                        }
+                        if (isVis(document.getElementById('basket-coupon-name'))) {
+                            const xBtn = modalBox ? modalBox.querySelector('button:not([disabled])') : null;
+                            if (xBtn && (xBtn.innerText || '').trim() === '') {
+                                try { xBtn.click(); } catch(e){}
+                            }
+                        }
+                    } else {
+                        console.warn('Kupon adı penceresi (#basket-coupon-name) açılmadı!');
                     }
 
                     return {
                         selectedCount: selectedPicks.length,
                         selectedOdds: selectedPicks,
                         couponName: nesineCouponName,
-                        nameSaved
+                        nameSaved,
+                        maxLiveMbs
                     };
                 })()
             `);
@@ -708,6 +746,39 @@ app.whenReady().then(async () => {
         }
 
         await new Promise(r => setTimeout(r, 1200));
+    }
+
+    // Gerçek doğrulama: Nesine Kayıtlı Kuponlar sayfasını aç ve listede teyit et
+    if (processedResults.some(r => r.savedInAccount)) {
+        try {
+            console.log('\n🔍 Nesine Kayıtlı Kuponlarım sayfasında teyit ediliyor...');
+            await loadWithTimeout('https://www.nesine.com/kuponlarim/iddaa-kayitli', 30000);
+            await new Promise(r => setTimeout(r, 4500));
+            try {
+                const verifyImg = await win.capturePage();
+                fs.writeFileSync(path.join(ARTIFACT_DIR, 'nesine_kayitli_kuponlar_dogrulama.png'), verifyImg.toPNG());
+            } catch (capErr) {
+                console.warn('   ⚠️ Doğrulama ekran görüntüsü alınamadı:', capErr.message);
+            }
+            const pageText = await win.webContents.executeJavaScript(`document.body.innerText || ''`);
+            const noCoupons = /kayıtlı kuponunuz bulunmamaktadır/i.test(pageText);
+            let confirmedOnPage = 0;
+            processedResults.forEach(r => {
+                if (r.savedInAccount) {
+                    const foundOnPage = !noCoupons && pageText.includes(r.name);
+                    r.verifiedOnNesinePage = foundOnPage;
+                    if (!foundOnPage) {
+                        console.warn(`   ⚠️ "${r.name}" Kayıtlı Kuponlar listesinde görünmedi!`);
+                        r.savedInAccount = false;
+                    } else {
+                        confirmedOnPage++;
+                    }
+                }
+            });
+            console.log(`✅ Nesine Kayıtlı Kuponlar doğrulaması: ${confirmedOnPage}/${processedResults.length} kupon listede onaylandı.`);
+        } catch (vErr) {
+            console.warn('⚠️ Kayıtlı Kuponlar sayfası doğrulama uyarısı:', vErr.message);
+        }
     }
 
     const savedCount = processedResults.filter(r => r.savedInAccount).length;

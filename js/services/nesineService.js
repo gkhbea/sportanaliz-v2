@@ -189,6 +189,8 @@ const NesineService = {
             }
 
             const odds = this.parseOdds(event, sportType);
+            const openMbsVals = Object.values(odds.marketMbs || {}).map(Number).filter(n => n >= 1 && n <= 4);
+            const mbs = Number(event.EMBS) || (openMbsVals.length ? Math.max(...openMbsVals) : 4);
 
             return {
                 id: 'nesine_' + event.C,
@@ -203,6 +205,7 @@ const NesineService = {
                 dateStr: event.D || '',
                 timeStr: event.T || '',
                 dayStr: event.DAY || '',
+                mbs,
                 odds: odds,
                 editorChoices: editorChoices,
                 hasHtFtMarket: !!(odds.htft && Object.keys(odds.htft).length >= 9),
@@ -226,13 +229,20 @@ const NesineService = {
      * Oranları parse et (Nesine market yapısı)
      */
     parseOdds(event, sportType) {
+        const rawEventMbs = Number(event.EMBS) || 0;
+        const eventMbs = rawEventMbs || 4;
         const odds = {
+            mbs: eventMbs,
+            marketMbs: {},
             home: null,
             draw: null,
             away: null,
             cs1X: null,
             cs12: null,
             csX2: null,
+            derivedCs1X: null,
+            derivedCs12: null,
+            derivedCsX2: null,
             over15: null,
             under15: null,
             over25: null,
@@ -258,12 +268,17 @@ const NesineService = {
 
             if (Array.isArray(markets)) {
                 markets.forEach(market => {
+                    // Kapalı / askıya alınmış marketleri kesinlikle atla (MS !== 1)
+                    if (market.MS !== undefined && Number(market.MS) !== 1) return;
+
                     const mtid = market.MTID || market.MI;
                     const oca = market.OCA || market.Outcomes || [];
                     const sov = market.SOV;
+                    const mMbs = Math.max(rawEventMbs, Number(market.MBS) || 0) || 4;
 
                     // MTID 1: Futbol Maç Sonucu (1X2)
                     if (mtid === 1 && Array.isArray(oca)) {
+                        odds.marketMbs.MS1 = odds.marketMbs.MSX = odds.marketMbs.MS2 = mMbs;
                         oca.forEach(o => {
                             const val = parseFloat(o.O || o.Odds || 0);
                             if (val > 1) {
@@ -276,6 +291,7 @@ const NesineService = {
 
                     // MTID 3: Çifte Şans (1-X, 1-2, X-2)
                     if (mtid === 3 && Array.isArray(oca)) {
+                        odds.marketMbs.CS1X = odds.marketMbs.CS12 = odds.marketMbs.CSX2 = mMbs;
                         oca.forEach(o => {
                             const val = parseFloat(o.O || o.Odds || 0);
                             if (val > 1) {
@@ -288,6 +304,7 @@ const NesineService = {
 
                     // MTID 11: 1.5 Alt / Üst (SOV 1.5)
                     if ((mtid === 11 || (mtid === 12 && (sov === 1.5 || sov === '1.5'))) && Array.isArray(oca)) {
+                        odds.marketMbs['1.5ALT'] = odds.marketMbs['1.5UST'] = mMbs;
                         oca.forEach(o => {
                             const val = parseFloat(o.O || o.Odds || 0);
                             if (val > 1) {
@@ -299,6 +316,7 @@ const NesineService = {
 
                     // MTID 12: 2.5 Alt / Üst (SOV === 2.5)
                     if (mtid === 12 && (sov === 2.5 || sov === '2.5' || !sov) && Array.isArray(oca)) {
+                        odds.marketMbs['2.5ALT'] = odds.marketMbs['2.5UST'] = mMbs;
                         oca.forEach(o => {
                             const val = parseFloat(o.O || o.Odds || 0);
                             if (val > 1) {
@@ -310,6 +328,7 @@ const NesineService = {
 
                     // MTID 13: 3.5 Alt / Üst (SOV 3.5)
                     if ((mtid === 13 || (mtid === 12 && (sov === 3.5 || sov === '3.5'))) && Array.isArray(oca)) {
+                        odds.marketMbs['3.5ALT'] = odds.marketMbs['3.5UST'] = mMbs;
                         oca.forEach(o => {
                             const val = parseFloat(o.O || o.Odds || 0);
                             if (val > 1) {
@@ -321,6 +340,7 @@ const NesineService = {
 
                     // MTID 38: Karşılıklı Gol Var / Yok
                     if (mtid === 38 && Array.isArray(oca)) {
+                        odds.marketMbs.KG_VAR = odds.marketMbs.KG_YOK = mMbs;
                         oca.forEach(o => {
                             const val = parseFloat(o.O || o.Odds || 0);
                             if (val > 1) {
@@ -371,6 +391,7 @@ const NesineService = {
 
                     // MTID 268: Handikaplı Maç Sonucu (HDMS — HND 1 / X / 2, SOV: -2, -1, +1, +2)
                     if (mtid === 268 && Array.isArray(oca) && sov !== undefined && sov !== null) {
+                        odds.marketMbs.HMS1 = odds.marketMbs.HMSX = odds.marketMbs.HMS2 = mMbs;
                         const sovNum = parseFloat(sov);
                         if (!isNaN(sovNum) && sovNum !== 0) {
                             const line = { sov: sovNum, h1: null, hX: null, h2: null };
@@ -419,15 +440,15 @@ const NesineService = {
                 odds.hnd2 = mainHnd.h2;
             }
 
-            // Çifte Şans fallback (Eğer bültende MTID 3 açılmamışsa 1X2 üzerinden türet)
+            // Çifte Şans kapalıysa sahte/türetilmiş CS yazma (yalnızca derivedCs* bilgi amaçlı tutulur)
             if (!odds.cs1X && odds.home && odds.draw) {
-                odds.cs1X = +(1 / (1 / odds.home + 1 / odds.draw)).toFixed(2);
+                odds.derivedCs1X = +(1 / (1 / odds.home + 1 / odds.draw)).toFixed(2);
             }
             if (!odds.csX2 && odds.away && odds.draw) {
-                odds.csX2 = +(1 / (1 / odds.away + 1 / odds.draw)).toFixed(2);
+                odds.derivedCsX2 = +(1 / (1 / odds.away + 1 / odds.draw)).toFixed(2);
             }
             if (!odds.cs12 && odds.home && odds.away) {
-                odds.cs12 = +(1 / (1 / odds.home + 1 / odds.away)).toFixed(2);
+                odds.derivedCs12 = +(1 / (1 / odds.home + 1 / odds.away)).toFixed(2);
             }
 
             // Düz yapı fallback

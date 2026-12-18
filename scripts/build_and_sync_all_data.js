@@ -3,6 +3,8 @@ const path = require('path');
 const fetch = (typeof globalThis.fetch === 'function') ? globalThis.fetch : require('node-fetch');
 
 const CACHE_DIR = path.join(__dirname, '..', 'data_cache');
+// Nesine'ye kaydedilecek kuponlarda yaln\u0131zca ger\u00e7ek b\u00fclten oranlar\u0131 kullan\u0131l\u0131r
+globalThis.__REQUIRE_REAL_ODDS = true;
 const NesineService = require('../js/services/nesineService.js');
 const CouponEngine = require('../js/analysis/couponEngine.js');
 let HistoricalCouponsService = null;
@@ -61,7 +63,7 @@ async function main() {
         return isNaN(mt) || mt > (nowMs + 5 * 60 * 1000);
     });
 
-    console.log(`📡 [2/3] Bugünün (${todayDot}) henüz başlamamış ${futureMatches.length} maçından dinamik seans kuponları üretiliyor...`);
+    console.log(`📡 [2/3] Bugünün (${todayDot}) henüz başlamamış ${futureMatches.length} maçından Monte Carlo simülasyonlu seans kuponları üretiliyor...`);
     const sessionRes = CouponEngine.generateSessionCoupons(futureMatches, true);
     let fullCoupons = sessionRes.all || [];
 
@@ -102,7 +104,13 @@ async function main() {
                 playerRating: m.playerRating || '',
                 siteReview: m.siteReview || '',
                 analysisDetail: m.analysisDetail || '',
-                confidence: m.confidence || m.confidenceScore || 85
+                confidence: m.confidence || m.confidenceScore || 85,
+                simProb: m.simProb ?? m.probability ?? null,
+                fairOdd: m.fairOdd ?? null,
+                edgePct: m.edgePct ?? m.valueEdge ?? null,
+                mbs: m.mbs || 3,
+                xgSim: m.xgSim || '',
+                topScoresText: m.topScoresText || ''
             };
         });
 
@@ -117,6 +125,9 @@ async function main() {
             subtitle: c.subtitle || '',
             badge: c.badge || '💎 Garantör',
             totalOdd: parseFloat(c.totalOdd) || 2.50,
+            winProbability: c.winProbability ?? null,
+            avgProbability: c.avgProbability ?? c.avgLegProbability ?? null,
+            simulation: c.simulation || null,
             picks,
             savedInAccount: false,
             screenshot: path.join(CACHE_DIR, 'screenshots', `nesine_kupon_${couponNumber}.png`),
