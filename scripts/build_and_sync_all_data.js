@@ -253,6 +253,30 @@ async function main() {
     console.log(`💾 [KAYDEDİLDİ] Canlı skor önbellekleri:\n  - ${path.basename(liveScoreTodayPath)}\n  - ${path.basename(liveScoreGenericPath)}`);
 
     console.log('🎉 [BİTTİ] Tüm güncel veriler ve kuponlar başarıyla üretildi ve diske kaydedildi.');
+
+    // Kupon üretildiğinde otomatik olarak Nesine hesabına yükle (server_daemon zaten ayrı adım olarak çalıştırıyorsa çift başlatmayı önle)
+    if (formattedCoupons.length > 0 && !process.argv.includes('--no-upload') && process.env.SKIP_NESINE_UPLOAD !== '1') {
+        console.log('🚀 [OTO-YÜKLEME] Üretilen kuponlar Nesine.com hesabına sıradaki numarayla (- 1, 2, 3...) otomatik yükleniyor...');
+        const { spawn } = require('child_process');
+        const electronExe = path.join(__dirname, '..', 'node_modules', 'electron', 'dist', 'electron.exe');
+        const nesineScript = path.join(__dirname, 'nesine_login_and_add_coupons.js');
+        const env = { ...process.env, NESINE_BACKGROUND: '1' };
+        delete env.ELECTRON_RUN_AS_NODE;
+        await new Promise((resolve) => {
+            const cmd = fs.existsSync(electronExe) ? electronExe : 'npx';
+            const args = fs.existsSync(electronExe) ? [nesineScript, '--background'] : ['electron', nesineScript, '--background'];
+            const child = spawn(cmd, args, { cwd: path.join(__dirname, '..'), env, stdio: 'inherit', shell: !fs.existsSync(electronExe) });
+            child.on('close', (code) => {
+                if (code === 0) console.log('✅ [OTO-YÜKLEME] Kuponlar Nesine hesabına başarıyla yüklendi.');
+                else console.warn(`⚠️ [OTO-YÜKLEME] Nesine yükleyici ${code} koduyla tamamlandı.`);
+                resolve();
+            });
+            child.on('error', (err) => {
+                console.warn('⚠️ [OTO-YÜKLEME] Başlatılamadı:', err.message);
+                resolve();
+            });
+        });
+    }
 }
 
 main().catch(err => {

@@ -310,6 +310,55 @@ app.whenReady().then(async () => {
     }
 
     console.log('🎉 NESINE HESABINA BAŞARIYLA GİRİŞ YAPILDI!');
+
+    // Mevcut kayıtlı kupon numaralarını tara: aynı isim varsa - 1, 2, 3, 4, 5, 6, 7, 8, 9... diye devam et
+    let nextSeqNum = 1;
+    try {
+        console.log('🔍 Mevcut kayıtlı kupon numaraları kontrol ediliyor...');
+        await loadWithTimeout('https://www.nesine.com/kuponlarim/iddaa-kayitli', 25000);
+        const todayRegexSource = todayFormatted.replace(/\./g, '\\.') + '\\s*-\\s*(\\d+)';
+        let existingScan = { maxN: 0, found: [] };
+        for (let w = 0; w < 18; w++) {
+            await new Promise(r => setTimeout(r, 450));
+            existingScan = await win.webContents.executeJavaScript(`(() => {
+                const txt = document.body.innerText || '';
+                const rx = new RegExp(${JSON.stringify(todayRegexSource)}, 'g');
+                let maxN = 0;
+                const found = [];
+                let m;
+                while ((m = rx.exec(txt)) !== null) {
+                    const n = parseInt(m[1], 10);
+                    if (!isNaN(n) && n > 0) {
+                        found.push(n);
+                        if (n > maxN) maxN = n;
+                    }
+                }
+                const loaded = /kayıtlı kuponunuz bulunmamaktadır|seçili kuponları göster|kalan süre|tüm kayıtlı kuponları sil/i.test(txt) || found.length > 0;
+                return { loaded, maxN, found: Array.from(new Set(found)).sort((a, b) => a - b) };
+            })()`).catch(() => ({ loaded: false, maxN: 0, found: [] }));
+            if (existingScan.loaded && w >= 4) break;
+        }
+        if (existingScan && existingScan.maxN > 0) {
+            nextSeqNum = existingScan.maxN + 1;
+            console.log(`📌 Bugüne ait kayıtlı kuponlar bulundu (${existingScan.found.join(', ')}). Yeni numaralandırma ${todayFormatted} - ${nextSeqNum} olarak devam edecek.`);
+        } else {
+            console.log(`📌 Bugüne ait önceki kayıtlı kupon yok. Numaralandırma ${todayFormatted} - 1 olarak başlayacak.`);
+        }
+        await loadWithTimeout('https://www.nesine.com/iddaa', 30000);
+        for (let w = 0; w < 30; w++) {
+            await new Promise(r => setTimeout(r, 500));
+            const hasRows = await win.webContents.executeJavaScript(`!!document.querySelector('[data-code]')`).catch(() => false);
+            if (hasRows) break;
+        }
+        await new Promise(r => setTimeout(r, 1200));
+    } catch (scanErr) {
+        console.warn('⚠️ Mevcut kupon tarama uyarısı (1\'den başlanacak, çakışmada otomatik artacak):', scanErr.message);
+        try {
+            await loadWithTimeout('https://www.nesine.com/iddaa', 30000);
+            await new Promise(r => setTimeout(r, 2500));
+        } catch (e) {}
+    }
+
     console.log(`[3/4] ${couponsToProcess.length} Adet Kupon sırayla hesabınıza kaydediliyor...`);
 
     // Banner güncelle
@@ -324,19 +373,16 @@ app.whenReady().then(async () => {
         })()
     `);
 
-    await new Promise(r => setTimeout(r, 2000));
+    await new Promise(r => setTimeout(r, 1200));
 
     const processedResults = [];
 
     // Kuponları sırayla ekle ve kaydet
     for (let i = 0; i < couponsToProcess.length; i++) {
         const coupon = couponsToProcess[i];
-        const runTag = String(process.env.NESINE_RUN_TAG || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 2);
         const couponNumber = coupon.couponNumber || (i + 1);
-        const baseCouponName = coupon.name || `${todayFormatted} - ${couponNumber}`;
-        const nesineCouponName = runTag
-            ? `${todayFormatted} - ${runTag}${couponNumber}`.slice(0, 20)
-            : baseCouponName;
+        const startSeqNum = nextSeqNum;
+        const nesineCouponName = `${todayFormatted} - ${startSeqNum}`;
         const picks = coupon.picks || [];
 
         console.log(`\n-------------------------------------------------------------------`);
@@ -346,6 +392,8 @@ app.whenReady().then(async () => {
             const execPromise = win.webContents.executeJavaScript(`
                 (async () => {
                     const couponNum = ${couponNumber};
+                    const todayDateStr = ${JSON.stringify(todayFormatted)};
+                    const startSeqNum = ${startSeqNum};
                     const nesineCouponName = ${JSON.stringify(nesineCouponName)};
                     const couponPicks = ${JSON.stringify(picks)};
 
@@ -442,10 +490,15 @@ app.whenReady().then(async () => {
                         'IYCSX2': { view: 3, testIds: ['odd_1.Y Çifte Şans_X-2'] }
                     };
 
-                    if (typeof window.__saCurrentBtView !== 'number') window.__saCurrentBtView = 0;
+                    const detectActiveBtView = () => {
+                        if (document.querySelector('button[data-testid="odd_1.Y 1,5 Gol_Alt"], button[data-testid="odd_1.Y 1,5 Gol_Üst"]')) return 1;
+                        if (document.querySelector('button[data-testid="odd_1.Y Çifte Şans_1-X"], button[data-testid="odd_2.Y Sonucu_1"]')) return 3;
+                        if (document.querySelector('button[data-testid="odd_Çifte Şans_1-X"], button[data-testid="odd_Handikaplı Maç Sonucu_1"]')) return 0;
+                        return -1;
+                    };
 
                     const ensureBahisTuruView = async (targetViewIdx) => {
-                        if (window.__saCurrentBtView === targetViewIdx) return true;
+                        if (detectActiveBtView() === targetViewIdx) return true;
                         const btns = Array.from(document.querySelectorAll('[data-test-id="d-filter-option-btn"], [data-testid="d-filter-option-btn"]'));
                         const btBtn = btns.find(e => /Bahis|Maç Sonucu\\s*-|Toplam Gol\\s*-|İlk Yarı Sonucu\\s*-/i.test(e.innerText || ''));
                         if (!btBtn) return false;
@@ -461,8 +514,10 @@ app.whenReady().then(async () => {
                         const targetLi = lis[targetViewIdx];
                         if (targetLi) {
                             (targetLi.querySelector('button, label, a, span') || targetLi).click();
-                            window.__saCurrentBtView = targetViewIdx;
-                            await new Promise(r => setTimeout(r, 1100));
+                            for (let vw = 0; vw < 10; vw++) {
+                                await new Promise(r => setTimeout(r, 250));
+                                if (detectActiveBtView() === targetViewIdx) return true;
+                            }
                             return true;
                         }
                         try { document.body.click(); } catch (e) {}
@@ -621,8 +676,9 @@ app.whenReady().then(async () => {
                     }
 
                     let nameSaved = false;
+                    let finalSeqNum = startSeqNum;
+                    let savedNameUsed = nesineCouponName.slice(0, 20);
                     if (visibleNameInput) {
-                        let savedNameUsed = nesineCouponName.slice(0, 20);
                         const fillAndSubmitName = async (nameStr) => {
                             const inp = document.getElementById('basket-coupon-name') || visibleNameInput;
                             inp.focus();
@@ -631,7 +687,7 @@ app.whenReady().then(async () => {
                             else inp.value = nameStr;
                             inp.dispatchEvent(new Event('input', { bubbles: true }));
                             inp.dispatchEvent(new Event('change', { bubbles: true }));
-                            await new Promise(r => setTimeout(r, 450));
+                            await new Promise(r => setTimeout(r, 400));
 
                             let modalBox = inp.parentElement;
                             while (modalBox && modalBox.parentElement && !(modalBox.innerText || '').includes('Tamam')) {
@@ -648,7 +704,7 @@ app.whenReady().then(async () => {
                                     if (/başarıyla kaydedilmiştir|kupon adı kaydedilmiştir/i.test(boxTxt)) {
                                         return { saved: true, duplicate: false, modalBox };
                                     }
-                                    if (/aynı isimde|farklı bir isim/i.test(boxTxt)) {
+                                    if (/aynı isim|zaten kayıtlı|farklı bir isim|daha önce|kullanılmaktadır|mevcut/i.test(boxTxt)) {
                                         return { saved: false, duplicate: true, modalBox };
                                     }
                                     if (!isVis(document.getElementById('basket-coupon-name')) && !/geçerli|hata|rakam/i.test(boxTxt)) {
@@ -659,13 +715,25 @@ app.whenReady().then(async () => {
                             return { saved: false, duplicate: false, modalBox };
                         };
 
-                        let resModal = await fillAndSubmitName(savedNameUsed);
-                        if (!resModal.saved && resModal.duplicate) {
-                            savedNameUsed = (nesineCouponName + 'G').slice(0, 20);
+                        let resModal = null;
+                        for (let attempt = 0; attempt < 20; attempt++) {
+                            const candNum = startSeqNum + attempt;
+                            savedNameUsed = (todayDateStr + ' - ' + candNum).slice(0, 20);
                             resModal = await fillAndSubmitName(savedNameUsed);
+                            if (resModal.saved) {
+                                finalSeqNum = candNum;
+                                nameSaved = true;
+                                break;
+                            }
+                            if (!resModal.duplicate && !isVis(document.getElementById('basket-coupon-name'))) {
+                                break;
+                            }
+                            await new Promise(r => setTimeout(r, 250));
                         }
-                        nameSaved = resModal.saved;
-                        const modalBox = resModal.modalBox;
+                        if (!nameSaved && resModal && resModal.modalBox) {
+                            console.warn('Kupon kaydetme modal yanıtı:', (resModal.modalBox.innerText || '').replace(/\\s+/g, ' ').slice(0, 180));
+                        }
+                        const modalBox = resModal ? resModal.modalBox : null;
 
                         // 7. "Bültene Geri Dön" veya modal kapat butonuna bas
                         await new Promise(r => setTimeout(r, 400));
@@ -689,6 +757,7 @@ app.whenReady().then(async () => {
                         selectedCount: selectedPicks.length,
                         selectedOdds: selectedPicks,
                         couponName: typeof savedNameUsed === 'string' ? savedNameUsed : nesineCouponName,
+                        finalSeqNum,
                         nameSaved,
                         maxLiveMbs
                     };
@@ -701,16 +770,21 @@ app.whenReady().then(async () => {
             console.log(`   ✅ ${stepResult.selectedCount} maç seçildi.`);
             stepResult.selectedOdds.forEach(p => console.log(`      ⚽ ${p.title} (${p.odd})`));
             if (stepResult && stepResult.nameSaved) {
-                console.log(`   💾 Kupon Adı: "${usedSavedName}" hesaba kaydedildi!`);
+                nextSeqNum = Math.max(nextSeqNum, (stepResult.finalSeqNum || startSeqNum)) + 1;
+                console.log(`   💾 Kupon Adı: "${usedSavedName}" hesaba kaydedildi! (Sıradaki numara: ${nextSeqNum})`);
             } else {
                 console.log(`   ⚠️ Kupon Adı: "${usedSavedName}" kaydedilemedi.`);
             }
 
-            await new Promise(r => setTimeout(r, 1500));
-            const img = await win.capturePage();
+            await new Promise(r => setTimeout(r, 1200));
             const screenshotFile = `nesine_hesap_kupon_${couponNumber}.png`;
-            fs.writeFileSync(path.join(ARTIFACT_DIR, screenshotFile), img.toPNG());
-            console.log(`   📸 Ekran görüntüsü alındı: ${screenshotFile}`);
+            try {
+                const img = await win.capturePage();
+                fs.writeFileSync(path.join(ARTIFACT_DIR, screenshotFile), img.toPNG());
+                console.log(`   📸 Ekran görüntüsü alındı: ${screenshotFile}`);
+            } catch (capErr) {
+                console.warn(`   ⚠️ Ekran görüntüsü atlandı (${screenshotFile}): ${capErr.message}`);
+            }
 
             processedResults.push({
                 couponNumber,
@@ -773,6 +847,7 @@ app.whenReady().then(async () => {
                     const res = resultByNum.get(c.couponNumber);
                     return {
                         ...c,
+                        name: (res && res.savedInAccount && res.name) ? res.name : c.name,
                         savedInAccount: !!(res && res.savedInAccount),
                         screenshot: (res && res.screenshot) ? res.screenshot : c.screenshot,
                         lastSaveAttemptAt: new Date().toISOString()

@@ -225,10 +225,11 @@ async function executeDailyPipeline(reason = 'Her Gece 00:15 Otonom Zamanlayıc�
     let addSuccess = false;
 
     try {
-        // 1. Güncel verileri ve reytingli seans kuponlarını hazırla
+        // 1. Güncel verileri ve reytingli seans kuponlarını hazırla (çift Electron açılmasın diye SKIP_NESINE_UPLOAD=1)
         log('[1/2] Canlı bülten, SofaScore/WhoScored maç reytingleri ve uzman site yorumları işleniyor...');
         const syncScript = path.join(__dirname, 'build_and_sync_all_data.js');
-        syncSuccess = await runSpawnWithTimeout('node', [syncScript], { cwd: ROOT_DIR }, SYNC_TIMEOUT_MS, 'Sync');
+        const syncEnv = { ...process.env, SKIP_NESINE_UPLOAD: '1' };
+        syncSuccess = await runSpawnWithTimeout('node', [syncScript], { cwd: ROOT_DIR, env: syncEnv }, SYNC_TIMEOUT_MS, 'Sync');
 
         // 2. Nesine hesabına kuponları otonom kaydet
         log('[2/2] Nesine.com hesabına kuponlar arka planda otonom kaydediliyor...');
@@ -236,7 +237,6 @@ async function executeDailyPipeline(reason = 'Her Gece 00:15 Otonom Zamanlayıc�
         const electronExe = path.join(ROOT_DIR, 'node_modules', 'electron', 'dist', 'electron.exe');
 
         const env = { ...process.env, NESINE_BACKGROUND: '1' };
-        if (pipelineOpts.runTag) env.NESINE_RUN_TAG = String(pipelineOpts.runTag);
         delete env.ELECTRON_RUN_AS_NODE;
 
         if (fs.existsSync(electronExe)) {
@@ -349,7 +349,7 @@ function checkScheduleTick() {
         const isAfternoonWindow = (hour > AFTERNOON_HOUR) || (hour === AFTERNOON_HOUR && minute >= AFTERNOON_MINUTE);
         if (isAfternoonWindow) {
             log(`⏰ [16:30 AKŞAMÜSTÜ ZAMANLAYICISI] Saat ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}. Kadro/düşen oranlı akşam garanti kuponları kaydediliyor...`);
-            executeDailyPipeline(`16:30 Akşamüstü Oran & Kadro Görevi (${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')})`, { windowKey: 'afternoon', runTag: 'A' });
+            executeDailyPipeline(`16:30 Akşamüstü Oran & Kadro Görevi (${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')})`, { windowKey: 'afternoon' });
         }
     }
 }
