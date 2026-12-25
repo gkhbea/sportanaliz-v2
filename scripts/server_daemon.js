@@ -22,6 +22,10 @@ const fs = require('fs');
 const path = require('path');
 const { spawn, execSync } = require('child_process');
 
+const NesineService = require('../js/services/nesineService.js');
+const CalibrationTracker = require('../js/analysis/calibrationTracker.js');
+const PlayerIntelService = require('../js/services/playerIntelService.js');
+
 const PORT = process.env.PORT || 3333;
 const ROOT_DIR = path.join(__dirname, '..');
 const DATA_CACHE_DIR = path.join(ROOT_DIR, 'data_cache');
@@ -29,10 +33,14 @@ const STATE_FILE = path.join(DATA_CACHE_DIR, 'server_daemon_state.json');
 const LOG_FILE = path.join(DATA_CACHE_DIR, 'server_daemon.log');
 const LOCK_FILE = path.join(DATA_CACHE_DIR, 'pipeline.lock');
 
-const TARGET_HOUR = 0;
-const TARGET_MINUTE = 15;
-const AFTERNOON_HOUR = 16;
-const AFTERNOON_MINUTE = 30;
+const MORNING_HOUR = 6;
+const MORNING_MINUTE = 0;
+const EXTRAORDINARY_START_HOUR = 8;
+const EXTRAORDINARY_END_HOUR = 22;
+const EXTRAORDINARY_CHECK_INTERVAL_MS = 60 * 60 * 1000; // Saatte 1 kontrol
+const EXTRAORDINARY_COOLDOWN_MS = 90 * 60 * 1000;       // İki olağanüstü üretim arası min 90 dk
+const EXTRAORDINARY_MAX_RUNS_PER_DAY = 3;
+const EXTRAORDINARY_DROP_THRESHOLD_PCT = 8.0;           // Açılışa göre >= %8 oran düşüşü (yoğun bahis/keskin para)
 
 if (!fs.existsSync(DATA_CACHE_DIR)) {
     fs.mkdirSync(DATA_CACHE_DIR, { recursive: true });
@@ -56,11 +64,15 @@ function getState() {
     return {
         serverStartedAt: new Date().toISOString(),
         lastRunDate: null,
-        lastNightRunDate: null,
-        lastAfternoonRunDate: null,
+        lastMorningRunDate: null,
         lastRunTime: null,
         lastRunStatus: 'Henüz çalışmadı',
-        nextScheduledRun: '00:15 & 16:30 (Çift Aşamalı)',
+        nextScheduledRun: 'Her Sabah 06:00 (+ Olağanüstü Durum)',
+        extraordinaryDate: null,
+        extraordinaryRunsToday: 0,
+        lastExtraordinaryRunAt: 0,
+        lastExtraordinaryCheck: 'Henüz kontrol edilmedi',
+        triggeredExtraordinaryKeys: [],
         history: []
     };
 }
@@ -231,18 +243,32 @@ async function executeDailyPipeline(reason = 'Her Gece 00:15 Otonom Zamanlayıc�
         const syncEnv = { ...process.env, SKIP_NESINE_UPLOAD: '1' };
         syncSuccess = await runSpawnWithTimeout('node', [syncScript], { cwd: ROOT_DIR, env: syncEnv }, SYNC_TIMEOUT_MS, 'Sync');
 
-        // 2. Nesine hesabına kuponları otonom kaydet
-        log('[2/2] Nesine.com hesabına kuponlar arka planda otonom kaydediliyor...');
-        const nesineScript = path.join(__dirname, 'nesine_login_and_add_coupons.js');
-        const electronExe = path.join(ROOT_DIR, 'node_modules', 'electron', 'dist', 'electron.exe');
+        let generatedCount = 0;
+        try {
+            const cPath = path.join(DATA_CACHE_DIR, 'nesine_coupons_today.json');
+            if (fs.existsSync(cPath)) {
+                const cData = JSON.parse(fs.readFileSync(cPath, 'utf8'));
+                generatedCount = Array.isArray(cData.coupons) ? cData.coupons.length : (cData.totalCoupons || 0);
+            }
+        } catch (e) {}
 
-        const env = { ...process.env, NESINE_BACKGROUND: '1' };
-        delete env.ELECTRON_RUN_AS_NODE;
-
-        if (fs.existsSync(electronExe)) {
-            addSuccess = await runSpawnWithTimeout(electronExe, [nesineScript, '--background'], { cwd: ROOT_DIR, env }, ELECTRON_TIMEOUT_MS, 'Nesine');
+        // 2. Nesine hesabına kuponları otonom kaydet (yeni kupon yoksa Electron açma)
+        if (generatedCount === 0) {
+            log('ℹ️ [2/2] Yeni kupon üretilmedi (uygun maçlar zaten oynandı / 2 seçenek sınırına ulaşıldı). Nesine yükleme atlandı.');
+            addSuccess = true;
         } else {
-            addSuccess = await runSpawnWithTimeout('npx', ['electron', nesineScript, '--background'], { cwd: ROOT_DIR, env, shell: true }, ELECTRON_TIMEOUT_MS, 'Nesine');
+            log('[2/2] Nesine.com hesabına kuponlar arka planda otonom kaydediliyor...');
+            const nesineScript = path.join(__dirname, 'nesine_login_and_add_coupons.js');
+            const electronExe = path.join(ROOT_DIR, 'node_modules', 'electron', 'dist', 'electron.exe');
+
+            const env = { ...process.env, NESINE_BACKGROUND: '1' };
+            delete env.ELECTRON_RUN_AS_NODE;
+
+            if (fs.existsSync(electronExe)) {
+                addSuccess = await runSpawnWithTimeout(electronExe, [nesineScript, '--background'], { cwd: ROOT_DIR, env }, ELECTRON_TIMEOUT_MS, 'Nesine');
+            } else {
+                addSuccess = await runSpawnWithTimeout('npx', ['electron', nesineScript, '--background'], { cwd: ROOT_DIR, env, shell: true }, ELECTRON_TIMEOUT_MS, 'Nesine');
+            }
         }
 
         let savedCount = 0;
@@ -271,16 +297,20 @@ async function executeDailyPipeline(reason = 'Her Gece 00:15 Otonom Zamanlayıc�
             log(`⚠️ Excel güncelleme uyarısı: ${excelErr.message}`);
         }
 
-        const overallSuccess = Boolean(syncSuccess && addSuccess && savedCount > 0 && savedCount === totalCoupons);
+        const overallSuccess = Boolean(syncSuccess && addSuccess && ((totalCoupons === 0) || (savedCount > 0 && savedCount === totalCoupons)));
         const partialSuccess = Boolean(!overallSuccess && savedCount > 0);
         const elapsedSec = ((Date.now() - startTime) / 1000).toFixed(1);
         const state = getState();
         state.lastRunDate = today;
-        if (pipelineOpts.windowKey === 'afternoon') state.lastAfternoonRunDate = today;
-        else if (pipelineOpts.windowKey === 'night') state.lastNightRunDate = today;
+        if (pipelineOpts.windowKey === 'morning') state.lastMorningRunDate = today;
+        else if (pipelineOpts.windowKey === 'extraordinary') {
+            state.extraordinaryDate = today;
+            state.extraordinaryRunsToday = (state.extraordinaryDate === today ? (state.extraordinaryRunsToday || 0) : 0) + 1;
+            state.lastExtraordinaryRunAt = Date.now();
+        }
         state.lastRunTime = new Date().toLocaleTimeString('tr-TR');
         state.lastRunStatus = overallSuccess
-            ? `BAŞARILI (${savedCount}/${totalCoupons} kupon)`
+            ? (totalCoupons === 0 ? 'BAŞARILI (Yeni kupon gerekmedi - limit doldu)' : `BAŞARILI (${savedCount}/${totalCoupons} kupon)`)
             : (partialSuccess
                 ? `KISMİ (${savedCount}/${totalCoupons} kupon kaydedildi)`
                 : 'BAŞARISIZ (Giriş/Kupon Hatası)');
@@ -333,34 +363,195 @@ function checkScheduleTick() {
         }
     }
 
-    // 1. Gece 00:15 açılış penceresi (00:15 - 16:29 arası bugün henüz çalışmadıysa)
-    const nightDone = (state.lastNightRunDate === today) || (state.lastRunDate === today);
-    if (!nightDone) {
-        const isNightWindow = (hour === TARGET_HOUR && minute >= TARGET_MINUTE) || (hour > TARGET_HOUR && (hour < AFTERNOON_HOUR || (hour === AFTERNOON_HOUR && minute < AFTERNOON_MINUTE)));
-        if (isNightWindow) {
-            log(`⏰ [00:15 GECE ZAMANLAYICISI] Saat ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}. Açılış garanti kuponları kaydediliyor...`);
-            executeDailyPipeline(`00:15 Açılış & Gece Görevi (${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')})`, { windowKey: 'night' });
+    // Her Sabah 06:00 ana üretim penceresi (06:00 sonrası henüz bugün çalışmadıysa tamamlar)
+    const morningDone = (state.lastMorningRunDate === today) || (state.lastRunDate === today);
+    if (!morningDone) {
+        const isMorningWindow = (hour > MORNING_HOUR) || (hour === MORNING_HOUR && minute >= MORNING_MINUTE);
+        if (isMorningWindow) {
+            const hhmm = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+            log(`⏰ [06:00 SABAH ZAMANLAYICISI] Saat ${hhmm}. Günün garanti kuponları üretilip Nesine'ye kaydediliyor...`);
+            executeDailyPipeline(`06:00 Sabah Garanti Kupon Görevi (${hhmm})`, { windowKey: 'morning' });
             return;
-        }
-    }
-
-    // 2. Akşamüstü 16:30 kadro/oran düşüşü penceresi
-    if (state.lastAfternoonRunDate !== today) {
-        const isAfternoonWindow = (hour > AFTERNOON_HOUR) || (hour === AFTERNOON_HOUR && minute >= AFTERNOON_MINUTE);
-        if (isAfternoonWindow) {
-            log(`⏰ [16:30 AKŞAMÜSTÜ ZAMANLAYICISI] Saat ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}. Kadro/düşen oranlı akşam garanti kuponları kaydediliyor...`);
-            executeDailyPipeline(`16:30 Akşamüstü Oran & Kadro Görevi (${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')})`, { windowKey: 'afternoon' });
         }
     }
 }
 
-// Windows Task Scheduler kaydı (00:15 ve 16:30)
+let isCheckingExtraordinary = false;
+
+/**
+ * Gün içi olağanüstü durumları izler (saatlik):
+ * 1. Açılış oranlarına göre >= %8 düşen oranlar (yüksek bahis miktarı / keskin para girişi)
+ * 2. Yeni kritik sakatlık, eksik veya kadro/rotasyon krizi haberleri
+ * 3. Bültene sonradan açılan yüksek sayıda yeni maçlar
+ */
+async function checkExtraordinaryChanges(forceManual = false) {
+    if (isCheckingExtraordinary || isRunningTask) {
+        return { checked: false, reason: 'Sistem şu anda başka bir işlem yürütüyor.' };
+    }
+
+    const now = new Date();
+    const dStr = String(now.getDate()).padStart(2, '0');
+    const mStr = String(now.getMonth() + 1).padStart(2, '0');
+    const yStr = now.getFullYear();
+    const today = `${yStr}-${mStr}-${dStr}`;
+    const hour = now.getHours();
+
+    if (!forceManual && (hour < EXTRAORDINARY_START_HOUR || hour > EXTRAORDINARY_END_HOUR)) {
+        return { checked: false, reason: 'İzleme saatleri (08:00-22:59) dışında.' };
+    }
+
+    const state = getState();
+    const morningDone = (state.lastMorningRunDate === today) || (state.lastRunDate === today);
+    if (!forceManual && !morningDone) {
+        return { checked: false, reason: 'Sabah 06:00 ana çalıştırması henüz tamamlanmadı.' };
+    }
+
+    if (state.extraordinaryDate !== today) {
+        state.extraordinaryDate = today;
+        state.extraordinaryRunsToday = 0;
+        state.triggeredExtraordinaryKeys = [];
+        state.lastExtraordinaryRunAt = 0;
+    }
+
+    if (!forceManual && (state.extraordinaryRunsToday || 0) >= EXTRAORDINARY_MAX_RUNS_PER_DAY) {
+        return { checked: false, reason: `Günlük olağanüstü kupon limiti (${EXTRAORDINARY_MAX_RUNS_PER_DAY}) doldu.` };
+    }
+    if (!forceManual && state.lastExtraordinaryRunAt && (Date.now() - state.lastExtraordinaryRunAt) < EXTRAORDINARY_COOLDOWN_MS) {
+        return { checked: false, reason: 'Bekleme süresi (90 dk) henüz dolmadı.' };
+    }
+
+    isCheckingExtraordinary = true;
+    try {
+        const fetchFn = (typeof globalThis.fetch === 'function') ? globalThis.fetch : require('node-fetch');
+        const resp = await fetchFn('https://cdnbulten.nesine.com/api/bulten/getprebultenfull', {
+            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+            signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined
+        });
+        if (!resp.ok) {
+            return { checked: false, reason: `Bülten HTTP ${resp.status}` };
+        }
+        const rawData = await resp.json();
+        const parsedMatches = NesineService.parseEvents(rawData, 'football') || [];
+
+        const nowMs = Date.now();
+        const upcoming = parsedMatches.filter(m => {
+            if (CalibrationTracker.isBlacklistedLeague(m.league)) return false;
+            if (!m.matchDate) return true;
+            const mt = new Date(m.matchDate).getTime();
+            return isNaN(mt) || mt > (nowMs + 25 * 60 * 1000);
+        });
+
+        const snapPath = path.join(DATA_CACHE_DIR, `odds_opening_snapshot_${today}.json`);
+        let snapOdds = {};
+        if (fs.existsSync(snapPath)) {
+            try {
+                const snapData = JSON.parse(fs.readFileSync(snapPath, 'utf8'));
+                snapOdds = snapData?.oddsByCode || {};
+            } catch (e) {}
+        }
+
+        const triggeredSet = new Set(Array.isArray(state.triggeredExtraordinaryKeys) ? state.triggeredExtraordinaryKeys : []);
+        const newTriggers = [];
+        const newKeys = [];
+
+        const WATCH_ODD_KEYS = [
+            { key: 'home', label: 'MS1' },
+            { key: 'draw', label: 'MSX' },
+            { key: 'away', label: 'MS2' },
+            { key: 'over25', label: '2.5 Üst' },
+            { key: 'under25', label: '2.5 Alt' },
+            { key: 'bttsYes', label: 'KG Var' },
+            { key: 'bttsNo', label: 'KG Yok' },
+            { key: 'cs1X', label: 'ÇŞ 1-X' },
+            { key: 'csX2', label: 'ÇŞ X-2' }
+        ];
+
+        let newMatchCount = 0;
+        upcoming.forEach(m => {
+            const code = String(m.iddaaCode || m.code || '');
+            if (!code) return;
+            const openEntry = snapOdds[code];
+            if (!openEntry) {
+                newMatchCount++;
+                return;
+            }
+            const curOdds = m.odds || {};
+            WATCH_ODD_KEYS.forEach(({ key, label }) => {
+                const openVal = parseFloat(openEntry[key]);
+                const curVal = parseFloat(curOdds[key]);
+                if (!isFinite(openVal) || !isFinite(curVal) || openVal <= 1.05 || curVal <= 1.01) return;
+                const dropPct = ((openVal - curVal) / openVal) * 100;
+                const trigKey = `drop:${code}:${key}`;
+                if (dropPct >= EXTRAORDINARY_DROP_THRESHOLD_PCT && !triggeredSet.has(trigKey)) {
+                    newKeys.push(trigKey);
+                    newTriggers.push(`${m.homeTeam}-${m.awayTeam} (${label}: ${openVal}→${curVal}, -%${dropPct.toFixed(1)})`);
+                }
+            });
+        });
+
+        const newMatchesTrigKey = `new_matches:${Math.floor(newMatchCount / 5)}`;
+        if (newMatchCount >= 5 && !triggeredSet.has(newMatchesTrigKey)) {
+            newKeys.push(newMatchesTrigKey);
+            newTriggers.push(`Bültene ${newMatchCount} yeni maç eklendi`);
+        }
+
+        // Kritik sakatlık / rotasyon / kadro krizi taraması
+        try {
+            await PlayerIntelService.enrichMatchesWithIntel(
+                upcoming.slice(0, 35),
+                DATA_CACHE_DIR,
+                (m) => !CalibrationTracker.isBlacklistedLeague(m.league)
+            );
+            upcoming.slice(0, 35).forEach(m => {
+                const code = String(m.iddaaCode || m.code || '');
+                const news = m.playerIntel?.news;
+                if (!code || !news) return;
+                const hCrit = (news.homeNews?.injurySeverity || 0) >= 2 || news.homeNews?.crisisOrRotation;
+                const aCrit = (news.awayNews?.injurySeverity || 0) >= 2 || news.awayNews?.crisisOrRotation;
+                const newsKey = `news:${code}`;
+                if ((hCrit || aCrit) && !triggeredSet.has(newsKey)) {
+                    const who = hCrit ? m.homeTeam : m.awayTeam;
+                    newKeys.push(newsKey);
+                    newTriggers.push(`${who} kritik sakatlık/kadro haberi`);
+                }
+            });
+        } catch (newsErr) {
+            log(`⚠️ Olağanüstü haber tarama uyarısı: ${newsErr.message}`);
+        }
+
+        const timeLabel = now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+        if (newTriggers.length > 0) {
+            state.triggeredExtraordinaryKeys = [...triggeredSet, ...newKeys].slice(-120);
+            state.lastExtraordinaryCheck = `${timeLabel} — 🚨 ${newTriggers.length} sinyal (${newTriggers[0]})`;
+            saveState(state);
+
+            const reasonMsg = `Olağanüstü Durum (${newTriggers.slice(0, 2).join(' | ')})`;
+            log(`🚨 [OLAĞANÜSTÜ DURUM ALGILANDI] ${newTriggers.slice(0, 3).join(' ; ')}`);
+            executeDailyPipeline(reasonMsg, { windowKey: 'extraordinary' });
+            return { checked: true, triggered: true, triggers: newTriggers };
+        } else {
+            state.lastExtraordinaryCheck = `${timeLabel} — Normal (ekstra düşüş/sakatlık yok)`;
+            saveState(state);
+            log(`🔎 [OLAĞANÜSTÜ KONTROL] ${upcoming.length} maç tarandı — yeni ekstra sinyal yok.`);
+            return { checked: true, triggered: false, scanned: upcoming.length };
+        }
+    } catch (err) {
+        log(`⚠️ [OLAĞANÜSTÜ KONTROL HATASI]: ${err.message}`);
+        return { checked: false, error: err.message };
+    } finally {
+        isCheckingExtraordinary = false;
+    }
+}
+
+// Windows Task Scheduler kaydı (Her Sabah 06:00)
 function ensureWindowsTask() {
     try {
         const batPath = path.join(ROOT_DIR, 'NESINE_KUPON_OTOMATIK_EKLE.bat');
+        ['SportAnaliz_Nesine_0015', 'SportAnaliz_Nesine_1630'].forEach(oldName => {
+            try { execSync(`schtasks /Delete /TN "${oldName}" /F`, { stdio: 'ignore' }); } catch (_) {}
+        });
         const tasks = [
-            { name: 'SportAnaliz_Nesine_0015', time: '00:15' },
-            { name: 'SportAnaliz_Nesine_1630', time: '16:30' }
+            { name: 'SportAnaliz_Nesine_0600', time: '06:00' }
         ];
         tasks.forEach(t => {
             const cmd = `schtasks /Create /SC DAILY /TN "${t.name}" /TR "\\"${batPath}\\"" /ST ${t.time} /F`;
@@ -384,6 +575,17 @@ const server = http.createServer((req, res) => {
         }
         executeDailyPipeline('Web Kontrol Panelinden Manuel Tetikleme');
         return res.end(JSON.stringify({ status: 'started', message: 'Nesine kupon ekleme işlemi arka planda başlatıldı.' }));
+    }
+
+    // API: Olağanüstü Durum Kontrolü (Manuel Tetikleme)
+    if (url.pathname === '/api/check-extraordinary') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        checkExtraordinaryChanges(true).then(result => {
+            res.end(JSON.stringify(result));
+        }).catch(err => {
+            res.end(JSON.stringify({ checked: false, error: err.message }));
+        });
+        return;
     }
 
     // API: Durum Bilgisi
@@ -485,7 +687,8 @@ const server = http.createServer((req, res) => {
             <div class="grid">
                 <div class="card">
                     <div class="card-title">⏰ Zamanlanmış Saat</div>
-                    <div class="card-value" style="color: #38BDF8; font-size: 16px;">00:15 &amp; 16:30 (Çift Aşamalı)</div>
+                    <div class="card-value" style="color: #38BDF8; font-size: 16px;">Her Sabah 06:00 (+ Olağanüstü Takip)</div>
+                    <div style="color: #94A3B8; font-size: 11px; margin-top: 6px;">🔎 ${state.lastExtraordinaryCheck || 'Saatlik kontrol aktif (08:00-22:59)'}</div>
                 </div>
                 <div class="card">
                     <div class="card-title">👤 Nesine Hesabı</div>
@@ -558,7 +761,7 @@ server.listen(PORT, '0.0.0.0', () => {
     log(`===================================================================`);
     log(`🟢 SPORTANALIZ PRO SERVER BAŞLATILDI`);
     log(`📡 Web Dashboard: http://localhost:${PORT}`);
-    log(`⏰ Otomatik Kupon Zamanı: Her Gün 00:15 & 16:30`);
+    log(`⏰ Otomatik Kupon Zamanı: Her Sabah 06:00 (+ Saatlik Olağanüstü Durum Takibi)`);
     log(`👤 Nesine Üye: 14410079556`);
     log(`===================================================================`);
 
@@ -567,6 +770,10 @@ server.listen(PORT, '0.0.0.0', () => {
     // Zamanlayıcıyı periyodik kontrol et
     setTimeout(checkScheduleTick, 3000);
     setInterval(checkScheduleTick, 30 * 1000);
+
+    // Olağanüstü durum (oran düşüşü / bahis artışı / sakatlık haberi) saatlik takibi
+    setTimeout(() => checkExtraordinaryChanges(false), 5 * 60 * 1000);
+    setInterval(() => checkExtraordinaryChanges(false), EXTRAORDINARY_CHECK_INTERVAL_MS);
 });
 
 // Beklenmeyen çökmeleri engelle

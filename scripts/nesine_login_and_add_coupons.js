@@ -857,6 +857,38 @@ app.whenReady().then(async () => {
             rawCoupons.savedCount = savedCount;
             rawCoupons.lastSaveAttemptAt = new Date().toISOString();
             fs.writeFileSync(couponFile, JSON.stringify(rawCoupons, null, 2), 'utf8');
+
+            // Günlük oynanan maçlar & market seçenekleri kaydını güncelle (en fazla 2 farklı seçenek sınırı için)
+            const nowPlayed = new Date();
+            const pIso = `${nowPlayed.getFullYear()}-${String(nowPlayed.getMonth() + 1).padStart(2, '0')}-${String(nowPlayed.getDate()).padStart(2, '0')}`;
+            const playedFile = path.join(DATA_CACHE_DIR, `played_matches_today_${pIso}.json`);
+            let playedObj = { date: pIso, byMatch: {} };
+            if (fs.existsSync(playedFile)) {
+                try {
+                    const parsedPlayed = JSON.parse(fs.readFileSync(playedFile, 'utf8'));
+                    if (parsedPlayed && parsedPlayed.date === pIso && parsedPlayed.byMatch) {
+                        playedObj = parsedPlayed;
+                    }
+                } catch (e) {}
+            }
+            if (Array.isArray(rawCoupons.coupons)) {
+                rawCoupons.coupons.forEach(c => {
+                    if (!c.savedInAccount || !Array.isArray(c.picks)) return;
+                    c.picks.forEach(p => {
+                        const mc = String(p.marketCode || '').trim();
+                        if (!mc) return;
+                        [
+                            p.iddaaCode ? String(p.iddaaCode) : '',
+                            (p.homeTeam && p.awayTeam) ? `${p.homeTeam}_${p.awayTeam}` : ''
+                        ].filter(Boolean).forEach(k => {
+                            if (!Array.isArray(playedObj.byMatch[k])) playedObj.byMatch[k] = [];
+                            if (!playedObj.byMatch[k].includes(mc)) playedObj.byMatch[k].push(mc);
+                        });
+                    });
+                });
+            }
+            playedObj.updatedAt = new Date().toISOString();
+            fs.writeFileSync(playedFile, JSON.stringify(playedObj, null, 2), 'utf8');
         } catch (updateErr) {
             console.warn('⚠️ nesine_coupons_today.json güncellenemedi:', updateErr.message);
         }

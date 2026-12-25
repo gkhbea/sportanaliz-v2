@@ -391,6 +391,21 @@ const CouponEngine = {
 
         const timeSlot = options.timeSlot || 'all';
         const maxCouponsLimit = options.maxCoupons || 15;
+        const playedRaw = options.playedSelectionsByMatch || {};
+        const getPlayedSetForMatch = (m) => {
+            const set = new Set();
+            const keys = [
+                m?.iddaaCode ? String(m.iddaaCode) : '',
+                m?.id ? String(m.id) : '',
+                (m?.homeTeam && m?.awayTeam) ? `${m.homeTeam}_${m.awayTeam}` : ''
+            ].filter(Boolean);
+            keys.forEach(k => {
+                const entry = playedRaw instanceof Map ? playedRaw.get(k) : playedRaw[k];
+                if (Array.isArray(entry)) entry.forEach(mc => { if (mc) set.add(String(mc)); });
+                else if (entry instanceof Set) entry.forEach(mc => { if (mc) set.add(String(mc)); });
+            });
+            return set;
+        };
         const bettingOpenMatches = (matches || []).filter(m => this.isBettingOpenOnPlatforms(m));
         const todayMatches = bettingOpenMatches.filter(m => this._isMatchToday(m));
         let poolMatches = todayMatches.length >= 8 ? todayMatches : bettingOpenMatches;
@@ -404,6 +419,10 @@ const CouponEngine = {
         poolMatches.forEach(match => {
             if (!match || (CalRef && CalRef.isBlacklistedLeague(match.league))) return;
             if (/u17|u18|u19|u20|u21|u23|gen[cç]|rezerv|reserves|amat[oö]r|kad[ıi]n|haz[ıi]rl[ıi]k/i.test(String(match.league || ''))) return;
+
+            // Oynanan maçları bir daha oynama / en fazla 2 farklı seçenekle oyna
+            const alreadyPlayedSet = getPlayedSetForMatch(match);
+            if (alreadyPlayedSet.size >= 2) return;
 
             const effOdds = match.commonOdds || match.odds || {};
             const simModel = SimRef.buildModel(effOdds);
@@ -447,6 +466,7 @@ const CouponEngine = {
             const newsSummaryText = matchIntel?.newsSummaryText || '';
 
             cands.forEach(c => {
+                if (alreadyPlayedSet.has(String(c.marketCode || ''))) return;
                 if (c.odd < 1.22 || c.odd > 1.95) return;
                 if (c.mbs > 3) return;
                 if (!this.isMarketOpenOnPlatforms(match, c.marketCode)) return;
@@ -495,7 +515,8 @@ const CouponEngine = {
             validCands.sort((a, b) => (b.safetyScore - a.safetyScore) || (b.simProbPct - a.simProbPct));
             const bestPick = validCands[0];
             const mbsBonus = bestPick.mbs === 1 ? 11 : (bestPick.mbs === 2 ? 6 : 0);
-            const rankScore = bestPick.safetyScore * 1.15 + bestPick.simProbPct + mbsBonus;
+            const playedPenalty = alreadyPlayedSet.size * 18;
+            const rankScore = bestPick.safetyScore * 1.15 + bestPick.simProbPct + mbsBonus - playedPenalty;
 
             qualifiedMatches.push({
                 match,

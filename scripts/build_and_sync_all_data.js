@@ -157,11 +157,51 @@ async function main() {
     );
     console.log('✅ Oyuncu reytingi, kondisyon ve haber istihbaratı maç havuzuna işlendi.');
 
+    // 3.2 Bugün Nesine'ye kaydedilmiş maçlar ve seçilen marketler (aynı maç max 2 farklı seçenek)
+    const playedSelectionsByMatch = {};
+    const addPlayedPick = (key, mc) => {
+        if (!key || !mc) return;
+        if (!Array.isArray(playedSelectionsByMatch[key])) playedSelectionsByMatch[key] = [];
+        if (!playedSelectionsByMatch[key].includes(mc)) playedSelectionsByMatch[key].push(mc);
+    };
+    const playedFile = path.join(CACHE_DIR, `played_matches_today_${todayIso}.json`);
+    if (fs.existsSync(playedFile)) {
+        try {
+            const pf = JSON.parse(fs.readFileSync(playedFile, 'utf8'));
+            if (pf && pf.byMatch) {
+                Object.entries(pf.byMatch).forEach(([k, arr]) => {
+                    if (Array.isArray(arr)) arr.forEach(mc => addPlayedPick(k, String(mc)));
+                });
+            }
+        } catch (e) {}
+    }
+    const existingCouponsPath = path.join(CACHE_DIR, 'nesine_coupons_today.json');
+    if (fs.existsSync(existingCouponsPath)) {
+        try {
+            const ec = JSON.parse(fs.readFileSync(existingCouponsPath, 'utf8'));
+            if (ec && ec.date === todayDot && Array.isArray(ec.coupons)) {
+                ec.coupons.forEach(c => {
+                    if (!c.savedInAccount || !Array.isArray(c.picks)) return;
+                    c.picks.forEach(p => {
+                        const mc = String(p.marketCode || '');
+                        if (p.iddaaCode) addPlayedPick(String(p.iddaaCode), mc);
+                        if (p.homeTeam && p.awayTeam) addPlayedPick(`${p.homeTeam}_${p.awayTeam}`, mc);
+                    });
+                });
+            }
+        } catch (e) {}
+    }
+    const trackedMatchCount = Object.keys(playedSelectionsByMatch).filter(k => /^\d+$/.test(k)).length;
+    if (trackedMatchCount > 0) {
+        console.log(`🔒 Bugün daha önce oynanan ${trackedMatchCount} maç takip ediliyor (aynı seçenek tekrarlanmaz, maç başı maks 2 farklı seçenek).`);
+    }
+
     console.log(`📡 [3/3] Bugünün (${todayDot}) henüz başlamamış ${futureMatches.length} maçından çoklu marketli dinamik garanti kuponlar üretiliyor...`);
     const fullCoupons = CouponEngine.generateDynamicGuaranteeCoupons(futureMatches, {
         sharpService: SharpOddsService,
         calibration: CalibrationTracker,
         playerIntel: PlayerIntelService,
+        playedSelectionsByMatch,
         timeSlot: 'all',
         maxCoupons: 15
     });
